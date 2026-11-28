@@ -1,0 +1,181 @@
+"""Publish/schedule helpers extracted from the GemLogin workflow.
+
+Selectors and thresholds come from publish-plan.md (node ids quoted there).
+Nothing in this module clicks the final publish button; that call lives in
+tiktok_schedule.py behind --post and --confirm-selectors.
+"""
+import json
+from datetime import datetime
+
+POST_BUTTON = (
+    "//button[@data-e2e='post_video_button' and @aria-disabled='false' "
+    "and @data-loading='false' and .//div[contains(text(), 'Đăng') "
+    "or contains(text(), 'Lên lịch')]]"
+)
+MONTHS_VI = ["Tháng Một", "Tháng Hai", "Tháng Ba", "Tháng Tư", "Tháng Năm", "Tháng Sáu",
+             "Tháng Bảy", "Tháng Tám", "Tháng Chín", "Tháng Mười", "Tháng Mười Một",
+             "Tháng Mười Hai"]
+
+
+def plan_publish(row):
+    """Return (action, status, note) before any browser action.
+
+    Mirrors nodes om8d8jv / 3m0qlf1: >30 days is an error, <20 minutes posts
+    now, and scheduling only runs when Đặt lịch == x and visibility is not
+    'Chỉ mình bạn'.
+    """
+    try:
+        target = datetime.strptime(f"{row.get('Ngày')} {row.get('Giờ')}", "%d/%m/%Y %H:%M")
+    except (ValueError, TypeError):
+        return "error", "Đặt lịch thất bại", "Ngày/giờ không hợp lệ"
+    diff_min = (target - datetime.now()).total_seconds() / 60
+    diff_day = diff_min / 1440
+    if diff_day > 30:
+        return "error", "Đặt lịch thất bại", "Đặt lịch vượt quá 1 tháng, TikTok không cho phép"
+    if diff_min < 20:
+        return "post", "Đăng thành công", "Thời gian đặt lịch đã qua nên sẽ đăng ngay"
+    want_schedule = (row.get("Đặt lịch") or "").strip() == "x"
+    private = (row.get("Người có thể xem") or "").strip() == "Chỉ mình bạn"
+    if want_schedule and not private:
+        return "schedule", "Đã lên lịch", "Đặt lịch thành công"
+    return "post", "Đăng thành công", "Đăng ngay"
+
+
+def _js(mcp, pid, expression):
+    return mcp.call("browser_evaluate", {"profile_id": pid, "expression": expression})
+
+
+def _wait(mcp, pid, ms=250):
+    mcp.call("browser_wait", {"profile_id": pid, "ms": ms})
+
+
+def apply_visibility(mcp, pid, value):
+    text = json.dumps((value or "").strip(), ensure_ascii=False)
+    opened = f"""(() => {{
+      const c = document.querySelector('[data-e2e="video_visibility_container"]');
+      if (!c) return 'no container';
+      const b = c.querySelector('button.Select__trigger');
+      if (!b) return 'no trigger';
+      b.click(); return 'opened';
+    }})()"""
+    if _js(mcp, pid, opened) != "opened":
+        return "no trigger"
+    # The options render after the dropdown opens, not in the same turn.
+    _wait(mcp, pid, 400)
+    pick = f"""(() => {{
+      const map = {{"Follower":"0","Bạn bè":"2","Chỉ mình bạn":"1"}};
+      const target = map[{text}] || "0";
+      const o = [...document.querySelectorAll('[role="option"]')].find(
+        x => (x.getAttribute('data-value') || '').replace(/"/g, '') === target);
+      if (!o) return 'no option ' + target;
+      o.click(); return target;
+    }})()"""
+    return _js(mcp, pid, pick)
+
+
+def apply_comments(mcp, pid, value):
+    allow = "true" if (value or "").strip().lower() == "x" else "false"
+    expr = f"""(() => {{
+      const allow = {allow};
+      const more = document.querySelector('[data-e2e="advanced_settings_container"].collapsed .more-btn');
+      if (more) more.click();
+      const label = [...document.querySelectorAll('[data-e2e="user_perm_container"] label')]
+        .find(l => /bình luận|comment/i.test(l.innerText || ''));
+      if (!label) return 'no label';
+      const cb = label.querySelector('input[type=checkbox]');
+      if (!cb) return 'no checkbox';
+      if (cb.checked !== allow) cb.click();
+      return String(cb.checked);
+    }})()"""
+    return _js(mcp, pid, expr)
+
+
+def fill_schedule(mcp, pid, row):
+    """Pick the schedule radio, month, day, hour and minute (node p4b2tfg)."""
+    radio = """(() => {
+      const b = document.evaluate(
+        "//input[@type='radio' and @name='postSchedule' and @value='schedule']",
+        document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      if (!b) return 'no radio';
+      b.click(); return 'radio';
+    })()"""
+    if _js(mcp, pid, radio) != "radio":
+        raise RuntimeError("schedule radio not found")
+    _wait(mcp, pid, 800)
+    # First pick asks for consent to store the video on TikTok's servers.
+    consent = """(() => {
+      const b = [...document.querySelectorAll('button')]
+        .find(x => (x.innerText || '').trim() === 'Cho phép');
+      if (!b) return 'none';
+      b.click(); return 'consented';
+    })()"""
+    if _js(mcp, pid, consent) == "consented":
+        _wait(mcp, pid, 800)
+        _js(mcp, pid, radio)
+    _wait(mcp, pid, 400)
+    checked = _js(mcp, pid, "String(document.querySelector(\"input[name='postSchedule'][value='schedule']\")?.checked)")
+    if checked not in (True, "true"):
+        raise RuntimeError(f"schedule radio did not turn on: {checked!r}")
+    _js(mcp, pid, "document.querySelectorAll('.TUXTextInputCore-trailingIconWrapper')[1]?.click()")
+    _wait(mcp, pid)
+
+    dd, mm, yyyy = (row.get("Ngày") or "01/01/1970").split("/")
+    hh, mi = (row.get("Giờ") or "00:00").split(":")
+    month = json.dumps(MONTHS_VI[int(mm) - 1], ensure_ascii=False)
+    year = int(yyyy)
+    seek = f"""(() => {{
+      const target = {month}, year = {year};
+      for (let i = 0; i < 12; i++) {{
+        const m = document.querySelector('.month-title')?.innerText?.trim();
+        const y = parseInt(document.querySelector('.year-title')?.innerText?.trim() || '0');
+        if (m === target && y === year) return 'month';
+        const a = document.querySelectorAll('.month-header-wrapper .arrow')[1];
+        if (!a) return 'no arrow';
+        a.click();
+      }}
+      return 'no month';
+    }})()"""
+    if _js(mcp, pid, seek) != "month":
+        raise RuntimeError("target month not reachable")
+    _wait(mcp, pid)
+    day = f"""(() => {{
+      const d = {int(dd)};
+      const el = [...document.querySelectorAll('span.day.valid')]
+        .find(e => e.textContent.trim() === String(d));
+      if (!el) return 'no day';
+      el.click(); return 'day';
+    }})()"""
+    if _js(mcp, pid, day) != "day":
+        raise RuntimeError("day not selectable")
+    _wait(mcp, pid)
+    _js(mcp, pid, "document.querySelectorAll('.TUXTextInputCore-trailingIconWrapper')[0]?.click()")
+    _wait(mcp, pid)
+    clock = f"""(() => {{
+      const h = '{hh}', m = '{mi}';
+      const he = [...document.querySelectorAll('.tiktok-timepicker-left')]
+        .find(e => e.textContent.trim() === h);
+      const me = [...document.querySelectorAll('.tiktok-timepicker-right')]
+        .find(e => e.textContent.trim() === m);
+      if (!he || !me) return 'no time';
+      he.click(); me.click(); return 'time';
+    }})()"""
+    if _js(mcp, pid, clock) != "time":
+        raise RuntimeError("time not selectable")
+
+
+def click_publish(mcp, pid):
+    """Irreversible. Only called by the driver after its two safety flags."""
+    # The button only appears after the uploaded video has been processed.
+    mcp.call("browser_wait_for_selector", {
+        "profile_id": pid,
+        "selector": POST_BUTTON,
+        "state": "visible",
+        "timeout_ms": 60000,
+    })
+    expr = f"""(() => {{
+      const b = document.evaluate("{POST_BUTTON}", document, null,
+        XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      if (!b) return 'no button';
+      b.click(); return 'clicked';
+    }})()"""
+    return _js(mcp, pid, expr)
