@@ -179,3 +179,44 @@ def click_publish(mcp, pid):
       b.click(); return 'clicked';
     }})()"""
     return _js(mcp, pid, expr)
+
+
+CONTENT_URL = "https://www.tiktok.com/tiktokstudio/content"
+
+
+def _count_from(raw):
+    if isinstance(raw, dict):
+        return int(raw.get("count", 0))
+    if isinstance(raw, str):
+        try:
+            return int(json.loads(raw).get("count", 0))
+        except (ValueError, AttributeError):
+            return 0
+    return 0
+
+
+def count_posts(mcp, pid, caption):
+    """How many posts in Content manager carry this exact caption."""
+    mcp.call("browser_navigate", {"profile_id": pid, "url": CONTENT_URL})
+    _wait(mcp, pid, 2000)
+    needle = json.dumps(caption, ensure_ascii=False)
+    expr = f"""(() => {{
+      const t = document.body.innerText, n = {needle};
+      let c = 0, i = 0;
+      while ((i = t.indexOf(n, i)) >= 0) {{ c++; i += n.length; }}
+      return JSON.stringify({{ count: c }});
+    }})()"""
+    return _count_from(_js(mcp, pid, expr))
+
+
+def verify_published(mcp, pid, caption, baseline):
+    """A returned 'clicked' is not proof. Only a new post in Content is."""
+    try:
+        mcp.call("browser_wait_for_url", {
+            "profile_id": pid,
+            "url": "tiktokstudio/content",
+            "timeout_ms": 30000,
+        })
+    except Exception:
+        return False
+    return count_posts(mcp, pid, caption) > baseline

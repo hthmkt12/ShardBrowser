@@ -28,8 +28,10 @@ from publish_steps import (  # noqa: E402
     apply_comments,
     apply_visibility,
     click_publish,
+    count_posts,
     fill_schedule,
     plan_publish,
+    verify_published,
 )
 
 COLUMNS = ["Profile", "Ngày", "Giờ", "Nội dung", "Link video", "Đặt lịch",
@@ -92,6 +94,10 @@ def process(mcp, row, args):
     name = args.profile or (row.get("Profile") or "tiktok-auto").strip()
     pid = profile_for(mcp, name)
     mcp.call("start_profile", {"id": pid, "headless": False})
+    caption = row.get("Nội dung") or ""
+    # Baseline only matters for a real publish: a post with the same caption
+    # may already exist, so counting from zero would report false success.
+    baseline = count_posts(mcp, pid, caption) if (args.post and args.confirm_selectors) else 0
     try:
         mcp.call("browser_navigate", {
             "profile_id": pid,
@@ -122,7 +128,7 @@ def process(mcp, row, args):
             "profile_id": pid, "selector": CAPTION, "state": "visible", "timeout_ms": 30000,
         })
         mcp.call("browser_fill", {
-            "profile_id": pid, "selector": CAPTION, "text": row.get("Nội dung") or "",
+            "profile_id": pid, "selector": CAPTION, "text": caption,
         })
         # Safe form work: neither step publishes anything.
         print(f"  visibility: {apply_visibility(mcp, pid, row.get('Người có thể xem'))}")
@@ -138,6 +144,8 @@ def process(mcp, row, args):
             clicked = click_publish(mcp, pid)
             if clicked != "clicked":
                 return "Đăng thất bại", f"không bấm được nút Đăng: {clicked}"
+            if not verify_published(mcp, pid, caption, baseline):
+                return "Đăng thất bại", "đã bấm nhưng Content manager không thấy bài mới"
             stamp = datetime.now().strftime("%d-%m-%Y-%H:%M:%S")
             if action == "schedule":
                 full_note = f"Đặt lịch thành công vào lúc: {stamp}"

@@ -15,7 +15,7 @@ Mặc định là **dry-run**: mở profile, vào TikTok Studio, upload video, �
 
 Publish cần **cả hai** flag: `--post --confirm-selectors`. Flag thứ hai là xác nhận bạn đã kiểm tra selector trên trang đã đăng nhập (xem `publish-plan.md` mục 5). Thiếu một trong hai thì không click, không ghi sheet. Script cũng từ chối publish nếu sheet còn trỏ tới `sample.mp4`.
 
-Khi publish thật, cột Ghi chú được ghi theo định dạng GemLogin: `Đăng vào lúc: DD-MM-YYYY-HH:mm:ss` hoặc `Đặt lịch thành công vào lúc: …`.
+Khi publish thật, driver đếm số bài mang cùng caption trong TikTok Studio Content **trước** khi đăng và chỉ ghi thành công nếu số đó tăng lên — `clicked` từ công cụ không tự nó chứng minh bài đã lên. Cột Ghi chú theo định dạng GemLogin: `Đăng vào lúc: DD-MM-YYYY-HH:mm:ss` hoặc `Đặt lịch thành công vào lúc: …`.
 
 ## Sheet
 
