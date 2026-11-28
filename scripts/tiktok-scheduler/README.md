@@ -31,12 +31,14 @@ Các cột:
 
 - `Ngày` = `dd/MM/yyyy`, `Giờ` = `HH:mm`. Dòng có `Trạng thái` khác `Chưa đăng` bị bỏ qua.
 - `--force` bỏ qua điều kiện tới giờ.
-- `Profile` là tên profile ShardBrowser. Script tạo profile mới nếu chưa có; **đăng nhập TikTok bằng tay một lần** trong cửa sổ profile đó để dùng lại cookies.
+- `Profile` là tên profile ShardBrowser; `--profile` ghi đè tên này cho mọi dòng. Script tạo profile mới nếu chưa có; **đăng nhập TikTok bằng tay một lần** trong cửa sổ profile đó để dùng lại cookies.
 
 ## Giới hạn hiện tại
 
-- Chưa bấm nút Đăng/Lên lịch — cố tình để dry-run trước.
-- Chưa xử lý quyền xem, bình luận, thời gian đặt lịch, và ghi ngược vào sheet khi chưa `--post`.
-- Chưa bind proxy. Khi có provider, tạo profile có proxy rồi điền tên vào cột `Profile`.
+- Publish/`save_row` chỉ xảy ra khi có cả `--post` và `--confirm-selectors`; và chỉ khi sheet không còn trỏ `sample.mp4`.
+- Dry-run vẫn thao tác trên trang (quyền xem, bình luận, form lịch) nhưng **không bấm nút Đăng**.
+- Không bind proxy từ script: tạo profile có proxy trong launcher rồi điền tên vào cột `Profile`.
+- `due()` chặn dòng có giờ tương lai nếu không dùng `--force` — kể cả khi `Đặt lịch=x`.
+- Giá trị visibility/comment không được kiểm tra sau khi click; hãy nhìn lại trang trước `--confirm-selectors`.
 
 Logic gốc và phương án ánh xạ: `~/.orca/bots/lead-dev-shardbrowser/memory/tiktok-gemlogin-rewrite.md`.

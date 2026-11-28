@@ -3,11 +3,13 @@
 
 Reads a schedule sheet, opens one ShardBrowser profile per account, uploads a
 video and fills the caption. It never presses the final publish button unless
---post is given, so the first run cannot publish anything by accident.
+both --post and --confirm-selectors are given, so a routine run cannot publish
+anything by accident.
 
 Usage:
-  python3 tiktok_schedule.py --sheet schedule.csv
-  python3 tiktok_schedule.py --sheet schedule.csv --post
+  python3 tiktok_schedule.py --sheet schedule.csv --plan
+  python3 tiktok_schedule.py --sheet schedule.csv --force
+  python3 tiktok_schedule.py --sheet schedule.csv --force --post --confirm-selectors
 """
 import argparse
 import csv
