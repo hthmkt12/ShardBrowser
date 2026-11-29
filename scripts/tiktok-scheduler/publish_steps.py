@@ -121,21 +121,29 @@ def fill_schedule(mcp, pid, row):
 
     dd, mm, yyyy = (row.get("Ngày") or "01/01/1970").split("/")
     hh, mi = (row.get("Giờ") or "00:00").split(":")
-    month = json.dumps(MONTHS_VI[int(mm) - 1], ensure_ascii=False)
+    target_month = MONTHS_VI[int(mm) - 1]
     year = int(yyyy)
-    seek = f"""(() => {{
-      const target = {month}, year = {year};
-      for (let i = 0; i < 12; i++) {{
-        const m = document.querySelector('.month-title')?.innerText?.trim();
-        const y = parseInt(document.querySelector('.year-title')?.innerText?.trim() || '0');
-        if (m === target && y === year) return 'month';
-        const a = document.querySelectorAll('.month-header-wrapper .arrow')[1];
-        if (!a) return 'no arrow';
-        a.click();
-      }}
-      return 'no month';
-    }})()"""
-    if _js(mcp, pid, seek) != "month":
+    # React re-renders the calendar between clicks, so drive the loop from the
+    # host with a pause after each arrow click instead of one synchronous JS loop.
+    found = False
+    for _ in range(12):
+        raw = _js(mcp, pid, "JSON.stringify({m:document.querySelector('.month-title')"
+                            "?.innerText?.trim(),y:document.querySelector('.year-title')"
+                            "?.innerText?.trim()})")
+        cur = json.loads(raw) if isinstance(raw, str) else raw
+        if isinstance(cur, dict) and cur.get("m") == target_month and int(cur.get("y") or 0) == year:
+            found = True
+            break
+        clicked = _js(mcp, pid, """(() => {
+          const a = [...document.querySelectorAll('.arrow')].find(
+            x => x.querySelector('svg')?.style.transform.includes('-90deg'));
+          if (!a) return 'no arrow';
+          a.click(); return 'clicked';
+        })()""")
+        if clicked != "clicked":
+            break
+        _wait(mcp, pid, 400)
+    if not found:
         raise RuntimeError("target month not reachable")
     _wait(mcp, pid)
     day = f"""(() => {{
