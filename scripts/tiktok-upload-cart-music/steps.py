@@ -7,11 +7,13 @@ here, never a silent pass. No function in this module publishes anything.
 import json
 
 # Scout §3 selectors; clicks go through document.evaluate (browser_click is CSS-only).
-MUSIC_EDIT = "//div[contains(@class, 'edit-video-btn')]//button"
+MUSIC_EDIT = ("//div[contains(@class, 'edit-video-btn')]//button"
+              "[@data-button-name='sounds' or contains(normalize-space(.), 'Âm thanh')]")
+MUSIC_ITEM = ".MusicPanelMusicItem__operation button"
 MUSIC_SEARCH = "//input[contains(@class, 'search-bar-input')]"
 AUDIO_NAME = ("//div[contains(@class, 'apply-range-container')]//div["
               "contains(@class, 'audio-name') and not(text()='Add sound')]")
-MUSIC_SAVE = '//button[@data-e2e="editor_save_button"]'
+MUSIC_SAVE = "//button[contains(normalize-space(.), 'Lưu') or contains(normalize-space(.), 'Save')]"
 CART_ANCHOR = "//div[contains(@class, 'anchor-tag-container')]//button"
 PRIMARY_TUX = ('//button[@class="TUXButton TUXButton--default TUXButton--medium '
                'TUXButton--primary"]')
@@ -71,16 +73,39 @@ def _closed(mcp, pid, selector, attempts=4, delay_ms=400):
     return False
 
 
+def _dismiss_modals(mcp, pid, attempts=5):
+    """Close TikTok's onboarding/content-check overlays before clicking icons."""
+    expr = """(() => {
+      let n = 0;
+      for (let i = 0; i < 5; i++) {
+        const ov = document.querySelector('.TUXModal-overlay');
+        if (!ov) break;
+        const b = [...ov.querySelectorAll('button')]
+          .find(x => /Hủy|Đã hiểu/i.test(x.innerText || ''));
+        if (!b) break;
+        b.click(); n++;
+      }
+      return n;
+    })()"""
+    for _ in range(attempts):
+        if not _js(mcp, pid, expr):
+            break
+        _wait(mcp, pid, 300)
+
+
 def _use_button(random_pick):
-    """Port of nxeeopg/rltrqlg setTimeout chain: hover cards, click Use then return."""
+    """Adapted to the current UI: each suggested sound has an icon-only Plus button."""
     index = "Math.floor(Math.random() * buttons.length)" if random_pick else "0"
     return f"""(() => {{
+      const buttons = [...document.querySelectorAll({json.dumps(MUSIC_ITEM)})]
+        .filter(b => b.getAttribute('aria-disabled') !== 'true');
+      if (buttons.length) {{ buttons[{index}].click(); return 'used'; }}
       const cards = [...document.querySelectorAll('.music-card-container')];
       cards.forEach(c => c.dispatchEvent(new MouseEvent('mouseover', {{bubbles:true}})));
-      const buttons = [...document.querySelectorAll('.music-card-container .TUXButton')]
+      const old = [...document.querySelectorAll('.music-card-container .TUXButton')]
         .filter(b => /Use/i.test(b.innerText || ''));
-      if (!buttons.length) return 'none';
-      buttons[{index}].click(); return 'used';
+      if (!old.length) return 'none';
+      old[{index}].click(); return 'used';
     }})()"""
 
 
@@ -95,12 +120,16 @@ def apply_music(mcp, pid, value, attempts=3):
         try:
             if _click(mcp, pid, MUSIC_EDIT) != "clicked":
                 raise RuntimeError("edit-video button missing")
-            _require(mcp, pid, MUSIC_SEARCH)
+            _dismiss_modals(mcp, pid)
+            _require(mcp, pid, MUSIC_ITEM, 6000)
             if random_pick:
-                _wait(mcp, pid, 1500)
+                _wait(mcp, pid, 800)
                 if _js(mcp, pid, _use_button(True)) != "used":
                     raise RuntimeError("no random Use button")
             else:
+                if not _seen(mcp, pid, MUSIC_SEARCH):
+                    raise RuntimeError("named sound search is unavailable in the current UI")
+
                 mcp.call("browser_fill", {"profile_id": pid, "selector": MUSIC_SEARCH, "text": raw})
                 _wait(mcp, pid, 1000)
                 mcp.call("browser_focus", {"profile_id": pid, "selector": MUSIC_SEARCH})
@@ -108,6 +137,7 @@ def apply_music(mcp, pid, value, attempts=3):
                 _wait(mcp, pid, 1500)
                 if _js(mcp, pid, _use_button(False)) != "used":
                     raise RuntimeError("no result Use button for search term")
+            _dismiss_modals(mcp, pid)
             _require(mcp, pid, AUDIO_NAME)
             if _click(mcp, pid, MUSIC_SAVE) != "clicked":
                 raise RuntimeError("editor save button missing")
