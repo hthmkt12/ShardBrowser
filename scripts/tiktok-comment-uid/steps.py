@@ -10,10 +10,7 @@ import json
 import re
 
 LOGIN_BAR = "//div[contains(@class, 'DivLoginBar')]"
-COMMENT_BUTTON = (
-    '//button[.//span[@data-e2e="comment-icon"] '
-    'and .//strong[@data-e2e="comment-count"]]'
-)
+COMMENT_BUTTON = "//*[@data-e2e='comment-icon' and @role='button']"
 COMMENT_LIST_CSS = 'div[class*="DivCommentListContainer"]'
 COMMENT_COMPOSER = "//div[@data-e2e='comment-text']//div[@contenteditable='true']"
 VIEW_XPATH = "(//span[contains(text(), 'View') or contains(text(), 'Xem')])[{}]"
@@ -21,7 +18,7 @@ VIEW_XPATH = "(//span[contains(text(), 'View') or contains(text(), 'Xem')])[{}]"
 # Verbatim port of the rh1ufhg regex, run host-side on browser_get_html output.
 COMMENT_RE = re.compile(
     r'<a[^>]*href="(/@[^"]+)"[^>]*>.*?</a>.*?'
-    r'<span[^>]*data-e2e="comment-level-[12]"[^>]*>.*?<p[^>]*>(.*?)</p>',
+    r'<span[^>]*data-e2e="comment-level-[12]"[^>]*>(.*?)</span>',
     re.S,
 )
 TAG_RE = re.compile(r"<[^>]+>")
