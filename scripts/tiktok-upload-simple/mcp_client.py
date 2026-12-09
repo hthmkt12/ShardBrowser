@@ -72,6 +72,8 @@ class MCP:
 
     def call(self, name, args=None):
         res = self.request("tools/call", {"name": name, "arguments": args or {}})["result"]
+        if res.get("isError"):
+            raise RuntimeError(f"MCP tool {name} failed")
         text = res["content"][0]["text"]
         try:
             return json.loads(text)

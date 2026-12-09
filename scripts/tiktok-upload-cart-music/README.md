@@ -17,12 +17,12 @@ python3 driver.py --sheet sample.csv --row 2 --with-music --with-cart --run
 |---|---|
 | `(none)` | **PLAN ONLY** — không khởi tạo MCP, không mở browser, không upload, không ghi sheet. In kế hoạch từng dòng. |
 | `--run` | Mở profile, kiểm tra login, upload (có giới hạn attempts), `browser_fill` caption, kiểm tra marker tải xong, điền form lịch; **dừng trước nút Đăng**. |
-| `--run --post --confirm-selectors` | Thêm click publish (strict) + xác minh Content manager; chỉ lúc này mới ghi `OK` / `Lỗi time` vào cột `Trạng thái`. |
+| `--run --post --confirm-selectors` | Thêm click publish (strict) + xác minh Content manager; chỉ lúc này mới ghi `OK` / `Lỗi time` / `Chưa xác minh` vào cột `Trạng thái`. |
 
 - `--post` hoặc `--confirm-selectors` thiếu một trong hai → reject ngay (`SystemExit`).
 - `--post` / `--confirm-selectors` mà không có `--run` → reject.
 - `--limit` mặc định `2` (= `Limit_Upload_Video`), clamp `1..50`; `--row` chọn đúng 1 dòng.
-- Dòng đã có `OK` hoặc `Lỗi time` bị bỏ qua (khớp `hojie9n`).
+- Dòng đã có `OK`, `Lỗi time` hoặc `Chưa xác minh` bị bỏ qua (khớp `hojie9n`).
 - `--with-music` / `--with-cart` **mặc định TẮT**; bật riêng từng tính năng, tối đa
   `--max-opt-attempts` lần (mặc định 3). Music: `yes`/`random`/`Ngẫu nhiên` → random
   "Use"; `No`/trống → bỏ qua; chuỗi khác → tìm bài và lấy kết quả đầu. Cart: `No`/trống
@@ -52,3 +52,11 @@ python3 driver.py --sheet sample.csv --row 2 --with-music --with-cart --run
 8. **Write-back**: `save_status` đúng trên CSV và XLSX; không dùng cloud token.
 
 Chưa verify live. Không publish, không commit trong lần implement này.
+
+## Kết quả xác minh sau khi bấm Đăng
+
+Chỉ báo thành công khi Content của đúng profile đã tải, có link bài với caption khớp toàn bộ và số bài khớp tăng so với baseline đọc trước upload. Không đếm caption xuất hiện trong phần văn bản khác. Không đọc được baseline (kể cả Content chưa có card để xác nhận đã tải) thì dừng trước upload/publish; không tự coi là 0.
+
+Sau khi thử bấm Đăng, lỗi quan sát, hết phiên, không thấy bài mới hoặc số bài không tăng được báo `Chưa xác minh`. Đây là yêu cầu kiểm tra Content thủ công; không tự đăng lại. `Đăng thất bại` vẫn dùng cho lỗi trước publish hoặc khi xác nhận không có nút để bấm. Không có thay đổi các gate publish.
+
+`Chưa xác minh` được ghi vào sheet và bỏ qua ở lần chạy sau, kể cả chọn `--row`. Chỉ sửa trạng thái sau khi đã kiểm tra Content, tránh tái đăng bài chưa rõ kết quả.

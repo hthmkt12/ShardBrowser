@@ -76,8 +76,9 @@ def process(mcp, row, args, video):
     publish = args.post and args.confirm_selectors
     # Baseline only matters for a real publish; count from zero would falsely
     # report success when a post with the same caption already exists.
-    baseline = count_posts(mcp, pid, caption) if publish else 0
+    publish_attempted = False
     try:
+        baseline = count_posts(mcp, pid, caption) if publish else 0
         if not open_upload_page(mcp, pid):
             print(f"  {name}: chưa đăng nhập — đăng nhập tay trong cửa sổ profile rồi chạy lại")
             return "Chưa đăng nhập"
@@ -93,20 +94,27 @@ def process(mcp, row, args, video):
         if not publish:
             print("  DRY-RUN: KHÔNG bấm Đăng; cần --run --post --confirm-selectors")
             return "Chưa đăng"
+        publish_attempted = True
         clicked = click_publish(mcp, pid)
         if clicked != "clicked":
-            return "Đăng thất bại"
-        if not verify_published(mcp, pid, caption, baseline):
-            return "Đăng thất bại"
+            return "Đăng thất bại" if clicked == "no button" else "Chưa xác minh"
+        if verify_published(mcp, pid, caption, baseline) is not True:
+            return "Chưa xác minh"
         if args.delete_after_publish:
-            video.unlink(missing_ok=True)
-            print(f"  đã xoá video local sau khi xác nhận đăng: {video}")
+            try:
+                video.unlink(missing_ok=True)
+                print(f"  đã xoá video local sau khi xác nhận đăng: {video}")
+            except OSError:
+                print("  đã xác minh đăng; không xoá được video local, cần dọn file thủ công")
         return "Đăng thành công"
     except Exception as exc:
         print(f"  lỗi: {exc}")
-        return "Đăng thất bại"
+        return "Chưa xác minh" if publish_attempted else "Đăng thất bại"
     finally:
-        mcp.call("stop_profile", {"id": pid})
+        try:
+            mcp.call("stop_profile", {"id": pid})
+        except Exception:
+            print("  không dừng được profile; cần kiểm tra runtime")
 
 
 def main():

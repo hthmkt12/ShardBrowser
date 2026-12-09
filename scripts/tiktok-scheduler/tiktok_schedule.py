@@ -97,8 +97,9 @@ def process(mcp, row, args):
     caption = row.get("Nội dung") or ""
     # Baseline only matters for a real publish: a post with the same caption
     # may already exist, so counting from zero would report false success.
-    baseline = count_posts(mcp, pid, caption) if (args.post and args.confirm_selectors) else 0
+    publish_attempted = False
     try:
+        baseline = count_posts(mcp, pid, caption) if (args.post and args.confirm_selectors) else 0
         mcp.call("browser_navigate", {
             "profile_id": pid,
             "url": "https://www.tiktok.com/tiktokstudio/upload",
@@ -141,11 +142,12 @@ def process(mcp, row, args):
             fill_schedule(mcp, pid, row)
             print("  đã điền form lên lịch (chưa bấm)")
         if args.post and args.confirm_selectors:
+            publish_attempted = True
             clicked = click_publish(mcp, pid)
             if clicked != "clicked":
-                return "Đăng thất bại", f"không bấm được nút Đăng: {clicked}"
-            if not verify_published(mcp, pid, caption, baseline):
-                return "Đăng thất bại", "đã bấm nhưng Content manager không thấy bài mới"
+                return ("Đăng thất bại" if clicked == "no button" else "Chưa xác minh"), "Không xác nhận được nút Đăng"
+            if verify_published(mcp, pid, caption, baseline) is not True:
+                return "Chưa xác minh", "Chưa xác nhận bài mới; kiểm tra Content, không đăng lại tự động"
             stamp = datetime.now().strftime("%d-%m-%Y-%H:%M:%S")
             if action == "schedule":
                 full_note = f"Đặt lịch thành công vào lúc: {stamp}"
@@ -156,9 +158,12 @@ def process(mcp, row, args):
         return "Chưa đăng", f"Dry-run OK — {action}"
     except Exception as exc:
         print(f"  lỗi: {exc}")
-        return "Đăng thất bại", str(exc)[:200]
+        return ("Chưa xác minh" if publish_attempted else "Đăng thất bại"), "Không xác nhận được thao tác; kiểm tra Content"
     finally:
-        mcp.call("stop_profile", {"id": pid})
+        try:
+            mcp.call("stop_profile", {"id": pid})
+        except Exception:
+            print("  không dừng được profile; cần kiểm tra runtime")
 
 
 def main():

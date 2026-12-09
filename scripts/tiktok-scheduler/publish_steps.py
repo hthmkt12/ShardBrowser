@@ -192,39 +192,50 @@ def click_publish(mcp, pid):
 CONTENT_URL = "https://www.tiktok.com/tiktokstudio/content"
 
 
-def _count_from(raw):
-    if isinstance(raw, dict):
-        return int(raw.get("count", 0))
-    if isinstance(raw, str):
-        try:
-            return int(json.loads(raw).get("count", 0))
-        except (ValueError, AttributeError):
-            return 0
-    return 0
-
-
 def count_posts(mcp, pid, caption):
-    """How many posts in Content manager carry this exact caption."""
-    mcp.call("browser_navigate", {"profile_id": pid, "url": CONTENT_URL})
-    _wait(mcp, pid, 2000)
+    """Count exact caption links on the requested profile's loaded Content page.
+
+    Unknown observations raise; they must never become a zero baseline.
+    """
+    if not caption.strip():
+        raise RuntimeError("Không thể xác minh caption trống")
+    nav = mcp.call("browser_navigate", {"profile_id": pid, "url": CONTENT_URL})
+    if not isinstance(nav, dict) or nav.get("url", "").split("?")[0].rstrip("/") != CONTENT_URL:
+        raise RuntimeError("Không mở được Content hoặc cần đăng nhập")
+    ready = """location.origin === 'https://www.tiktok.com' &&
+      location.pathname === '/tiktokstudio/content' &&
+      document.querySelector('a[data-tt="components_PostInfoCell_a"][href*="/video/"]') !== null"""
+    mcp.call("browser_wait_for_function", {
+        "profile_id": pid, "expression": ready, "timeout_ms": 30000,
+    })
     needle = json.dumps(caption, ensure_ascii=False)
     expr = f"""(() => {{
-      const t = document.body.innerText, n = {needle};
-      let c = 0, i = 0;
-      while ((i = t.indexOf(n, i)) >= 0) {{ c++; i += n.length; }}
-      return JSON.stringify({{ count: c }});
+      const ready = {ready};
+      const links = [...document.querySelectorAll('a[data-tt="components_PostInfoCell_a"][href*="/video/"]')];
+      const ids = new Set(links.filter(a => a.textContent.trim() === {needle})
+        .map(a => a.getAttribute('href')));
+      return JSON.stringify({{ready, count: ids.size}});
     }})()"""
-    return _count_from(_js(mcp, pid, expr))
+    raw = _js(mcp, pid, expr)
+    try:
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if (not isinstance(result, dict) or result.get("ready") is not True
+                or type(result.get("count")) is not int or result["count"] < 0):
+            raise ValueError("invalid observation")
+        return result["count"]
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("Chưa đọc được danh sách bài Content") from exc
 
 
 def verify_published(mcp, pid, caption, baseline):
-    """A returned 'clicked' is not proof. Only a new post in Content is."""
+    """True requires an observed increase; None means unverified, never retry.
+
+    Read Content directly: TikTok need not redirect after accepting a post.
+    A URL wait or a returned click is not publication evidence.
+    """
+    if type(baseline) is not int or baseline < 0:
+        return None
     try:
-        mcp.call("browser_wait_for_url", {
-            "profile_id": pid,
-            "url": "tiktokstudio/content",
-            "timeout_ms": 30000,
-        })
+        return True if count_posts(mcp, pid, caption) > baseline else None
     except Exception:
-        return False
-    return count_posts(mcp, pid, caption) > baseline
+        return None

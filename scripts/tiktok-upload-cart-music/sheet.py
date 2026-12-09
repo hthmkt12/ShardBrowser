@@ -8,7 +8,7 @@ from pathlib import Path
 
 COLUMNS = ["Profile", "Nội dung", "Tên video", "Thêm nhạc", "ID sản phẩm",
            "Ngày_tháng_năm", "Giờ_phút", "Trạng thái"]
-DONE = ("OK", "Lỗi time")
+DONE = ("OK", "Lỗi time", "Chưa xác minh")
 
 
 def load_rows(path):
@@ -28,7 +28,7 @@ def load_rows(path):
 def save_status(path, index, status):
     """Write ONLY Trạng thái. Caller must have passed both publish flags."""
     if status not in DONE:
-        raise ValueError(f"refusing to write {status!r}; expected OK / Lỗi time")
+        raise ValueError(f"refusing to write {status!r}; expected OK / Lỗi time / Chưa xác minh")
     if path.suffix.lower() == ".csv":
         rows = load_rows(path)
         rows[index]["Trạng thái"] = status
@@ -45,7 +45,7 @@ def save_status(path, index, status):
 
 
 def pending(rows, row=None, limit=2):
-    """Yield (0-based index, row), skipping rows already OK / Lỗi time."""
+    """Yield (0-based index, row), skipping completed rows and uncertain publish attempts."""
     if row is not None:
         if not 1 <= row <= len(rows):
             raise SystemExit(f"--row {row} out of range (1..{len(rows)})")

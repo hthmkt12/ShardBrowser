@@ -33,3 +33,13 @@ GemLogin có cạnh fallback `alvmy3v → o8trikq` không giới hạn số lầ
 7. Login gate `!location.pathname.includes('/login')` sau khi navigate tới `.../upload?from=webapp`.
 
 Ánh xạ node → MCP: handoff `plans/orchestrate-inputs/scout-gemlogin-upload.md`.
+
+## Kết quả xác minh sau khi bấm Đăng
+
+Chỉ báo thành công khi Content của đúng profile đã tải, có link bài với caption khớp toàn bộ và số bài khớp tăng so với baseline đọc trước upload. Không đếm caption xuất hiện trong phần văn bản khác. Không đọc được baseline (kể cả Content chưa có card để xác nhận đã tải) thì dừng trước upload/publish; không tự coi là 0.
+
+Sau khi thử bấm Đăng, lỗi quan sát, hết phiên, không thấy bài mới hoặc số bài không tăng được báo `Chưa xác minh`. Đây là yêu cầu kiểm tra Content thủ công; không tự đăng lại. `Đăng thất bại` vẫn dùng cho lỗi trước publish hoặc khi xác nhận không có nút để bấm. Không có thay đổi các gate publish.
+
+Video local chỉ được xoá khi xác minh thành công; `Chưa xác minh` luôn giữ video. Driver không ghi trạng thái vào sheet, nên phải kiểm tra Content trước khi tự chạy lại cùng dòng.
+
+Nếu đã xác minh đăng nhưng xoá video local bị lỗi, kết quả vẫn là `Đăng thành công`; log yêu cầu dọn file thủ công.

@@ -7,7 +7,7 @@ Safety ladder:
   --run --post --confirm-selectors  also publish and verify via Content manager
 
 Music/cart are OPT-IN (--with-music / --with-cart) and off by default. Sheet
-write-back happens only with both publish flags, and only writes OK / Lỗi time.
+write-back happens only with both publish flags, and writes OK / Lỗi time / Chưa xác minh.
 """
 import argparse
 import json
@@ -76,8 +76,9 @@ def process(mcp, row, args, video):
     mcp.call("start_profile", {"id": pid, "headless": False})
     caption = str(row.get("Nội dung") or "").strip()
     publish = args.post and args.confirm_selectors
-    baseline = count_posts(mcp, pid, caption) if publish else 0
+    publish_attempted = False
     try:
+        baseline = count_posts(mcp, pid, caption) if publish else 0
         if not open_upload_page(mcp, pid):
             print(f"  {name}: chưa đăng nhập — đăng nhập tay rồi chạy lại")
             return "Chưa đăng nhập"
@@ -102,16 +103,21 @@ def process(mcp, row, args, video):
         if not publish:
             print("  DRY-RUN: KHÔNG bấm Đăng; cần --run --post --confirm-selectors")
             return "Chưa đăng"
-        if click_publish(mcp, pid) != "clicked":
-            return "Đăng thất bại"
-        if not verify_published(mcp, pid, caption, baseline):
-            return "Đăng thất bại"
+        publish_attempted = True
+        clicked = click_publish(mcp, pid)
+        if clicked != "clicked":
+            return "Đăng thất bại" if clicked == "no button" else "Chưa xác minh"
+        if verify_published(mcp, pid, caption, baseline) is not True:
+            return "Chưa xác minh"
         return "OK"
     except Exception as exc:
         print(f"  lỗi: {exc}")
-        return "Đăng thất bại"
+        return "Chưa xác minh" if publish_attempted else "Đăng thất bại"
     finally:
-        mcp.call("stop_profile", {"id": pid})
+        try:
+            mcp.call("stop_profile", {"id": pid})
+        except Exception:
+            print("  không dừng được profile; cần kiểm tra runtime")
 
 
 def main():
