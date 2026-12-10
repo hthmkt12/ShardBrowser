@@ -43,3 +43,5 @@ Sau khi thử bấm Đăng, lỗi quan sát, hết phiên, không thấy bài m�
 Video local chỉ được xoá khi xác minh thành công; `Chưa xác minh` luôn giữ video. Driver không ghi trạng thái vào sheet, nên phải kiểm tra Content trước khi tự chạy lại cùng dòng.
 
 Nếu đã xác minh đăng nhưng xoá video local bị lỗi, kết quả vẫn là `Đăng thành công`; log yêu cầu dọn file thủ công.
+
+Verifier quan sát tối đa 45 giây theo đồng hồ monotonic sau publish, mở lại Content giữa các lần đọc và nghỉ tối đa 3 giây khi số bài khớp chưa tăng. Deadline chung áp dụng cho chờ phản hồi MCP, kể cả navigation/readiness/evaluate; lỗi hoặc hết hạn vẫn là `Chưa xác minh`, không bấm Đăng lại. Đây là ngân sách thực dụng, không bảo đảm TikTok sẽ hiển thị bài trong 45 giây. Lệnh browser đã gửi có thể còn kết thúc phía MCP sau khi client hết hạn; không dùng phản hồi trễ để tuyên bố thành công.

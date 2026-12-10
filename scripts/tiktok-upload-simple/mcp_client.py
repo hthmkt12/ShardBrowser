@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import select
 import subprocess
 import time
 from pathlib import Path
@@ -45,33 +46,75 @@ class MCP:
         })
         self.notify("notifications/initialized", {})
 
-    def send(self, obj):
-        self.proc.stdin.write(json.dumps(obj) + "\n")
-        self.proc.stdin.flush()
+    def send(self, obj, deadline=None):
+        payload = json.dumps(obj) + "\n"
+        if deadline is None:
+            self.proc.stdin.write(payload)
+            self.proc.stdin.flush()
+            return
+        fd = self.proc.stdin.fileno()
+        blocking = os.get_blocking(fd)
+        os.set_blocking(fd, False)
+        try:
+            pending = payload.encode()
+            while pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("MCP observation deadline exceeded")
+                _, ready, _ = select.select([], [fd], [], remaining)
+                if not ready:
+                    raise TimeoutError("MCP observation deadline exceeded")
+                try:
+                    pending = pending[os.write(fd, pending):]
+                except BlockingIOError:
+                    continue
+        finally:
+            os.set_blocking(fd, blocking)
 
-    def read(self):
-        line = self.proc.stdout.readline()
-        if not line:
-            raise RuntimeError("MCP server closed")
+    def read(self, deadline=None):
+        # Read complete protocol lines without letting a partial response evade
+        # the caller's observation deadline. Keep notification bytes for later.
+        pending = getattr(self, "read_buffer", b"")
+        while b"\n" not in pending:
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                self.read_buffer = pending
+                raise TimeoutError("MCP observation deadline exceeded")
+            ready, _, _ = select.select([self.proc.stdout], [], [], remaining)
+            if not ready:
+                self.read_buffer = pending
+                raise TimeoutError("MCP observation deadline exceeded")
+            chunk = os.read(self.proc.stdout.fileno(), 65536)
+            if not chunk:
+                raise RuntimeError("MCP server closed")
+            pending += chunk
+        line, self.read_buffer = pending.split(b"\n", 1)
         msg = json.loads(line)
         if "error" in msg:
-            raise RuntimeError(msg["error"])
+            raise RuntimeError("MCP protocol error")
         return msg
 
     def notify(self, method, params):
         self.send({"jsonrpc": "2.0", "method": method, "params": params})
 
-    def request(self, method, params):
+    def request(self, method, params, deadline=None):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("MCP observation deadline exceeded")
         self.next_id += 1
         wanted = self.next_id
-        self.send({"jsonrpc": "2.0", "id": wanted, "method": method, "params": params})
+        message = {"jsonrpc": "2.0", "id": wanted, "method": method, "params": params}
+        self.send(message, deadline=deadline) if deadline is not None else self.send(message)
         while True:
-            msg = self.read()
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("MCP observation deadline exceeded")
+            msg = self.read(deadline)
             if msg.get("id") == wanted:
                 return msg
 
-    def call(self, name, args=None):
-        res = self.request("tools/call", {"name": name, "arguments": args or {}})["result"]
+    def call(self, name, args=None, *, deadline=None):
+        params = {"name": name, "arguments": args or {}}
+        response = self.request("tools/call", params, deadline=deadline) if deadline is not None else self.request("tools/call", params)
+        res = response["result"]
         if res.get("isError"):
             raise RuntimeError(f"MCP tool {name} failed")
         text = res["content"][0]["text"]

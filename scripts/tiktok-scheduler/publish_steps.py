@@ -5,6 +5,7 @@ Nothing in this module clicks the final publish button; that call lives in
 tiktok_schedule.py behind --post and --confirm-selectors.
 """
 import json
+import time
 from datetime import datetime
 
 POST_BUTTON = (
@@ -192,21 +193,29 @@ def click_publish(mcp, pid):
 CONTENT_URL = "https://www.tiktok.com/tiktokstudio/content"
 
 
-def count_posts(mcp, pid, caption):
+def count_posts(mcp, pid, caption, *, deadline=None):
     """Count exact caption links on the requested profile's loaded Content page.
 
     Unknown observations raise; they must never become a zero baseline.
     """
     if not caption.strip():
         raise RuntimeError("Không thể xác minh caption trống")
-    nav = mcp.call("browser_navigate", {"profile_id": pid, "url": CONTENT_URL})
+    def observe(name, args):
+        if deadline is None:
+            return mcp.call(name, args)
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Content observation deadline exceeded")
+        return mcp.call(name, args, deadline=deadline)
+
+    nav = observe("browser_navigate", {"profile_id": pid, "url": CONTENT_URL})
     if not isinstance(nav, dict) or nav.get("url", "").split("?")[0].rstrip("/") != CONTENT_URL:
         raise RuntimeError("Không mở được Content hoặc cần đăng nhập")
     ready = """location.origin === 'https://www.tiktok.com' &&
       location.pathname === '/tiktokstudio/content' &&
       document.querySelector('a[data-tt="components_PostInfoCell_a"][href*="/video/"]') !== null"""
-    mcp.call("browser_wait_for_function", {
-        "profile_id": pid, "expression": ready, "timeout_ms": 30000,
+    timeout_ms = 30000 if deadline is None else max(1, min(30000, int((deadline - time.monotonic()) * 1000)))
+    observe("browser_wait_for_function", {
+        "profile_id": pid, "expression": ready, "timeout_ms": timeout_ms,
     })
     needle = json.dumps(caption, ensure_ascii=False)
     expr = f"""(() => {{
@@ -216,7 +225,7 @@ def count_posts(mcp, pid, caption):
         .map(a => a.getAttribute('href')));
       return JSON.stringify({{ready, count: ids.size}});
     }})()"""
-    raw = _js(mcp, pid, expr)
+    raw = observe("browser_evaluate", {"profile_id": pid, "expression": expr})
     try:
         result = json.loads(raw) if isinstance(raw, str) else raw
         if (not isinstance(result, dict) or result.get("ready") is not True
@@ -230,12 +239,20 @@ def count_posts(mcp, pid, caption):
 def verify_published(mcp, pid, caption, baseline):
     """True requires an observed increase; None means unverified, never retry.
 
-    Read Content directly: TikTok need not redirect after accepting a post.
+    Refetch Content for up to 45 seconds: a new card can appear later.
     A URL wait or a returned click is not publication evidence.
     """
     if type(baseline) is not int or baseline < 0:
         return None
+    deadline = time.monotonic() + 45
     try:
-        return True if count_posts(mcp, pid, caption) > baseline else None
+        while time.monotonic() < deadline:
+            count = count_posts(mcp, pid, caption, deadline=deadline)
+            if time.monotonic() >= deadline:
+                return None
+            if count > baseline:
+                return True
+            time.sleep(min(3, max(0, deadline - time.monotonic())))
     except Exception:
         return None
+    return None

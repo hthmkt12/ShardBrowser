@@ -15,7 +15,7 @@ class Browser:
         self.fail = fail
         self.calls = []
 
-    def call(self, name, args):
+    def call(self, name, args, **kwargs):
         self.calls.append((name, args))
         if name == self.fail:
             raise RuntimeError('unavailable')
@@ -27,6 +27,18 @@ class Browser:
 
 
 class VerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0.0
+        clock = patch('time.monotonic', side_effect=lambda: self.now)
+        sleep = patch('time.sleep', side_effect=self.advance)
+        clock.start()
+        sleep.start()
+        self.addCleanup(clock.stop)
+        self.addCleanup(sleep.stop)
+
+    def advance(self, seconds):
+        self.now += seconds
+
     def test_match_delta_without_redirect(self):
         b = Browser()
         self.assertIs(steps.verify_published(b, 'profile', 'caption', 0), True)
@@ -42,6 +54,12 @@ class VerificationTests(unittest.TestCase):
         for fail in ('browser_navigate', 'browser_wait_for_function', 'browser_evaluate'):
             with self.subTest(fail=fail):
                 self.assertIsNone(steps.verify_published(Browser(fail=fail), 'p', 'caption', 0))
+
+    def test_malformed_observations_never_verify(self):
+        for raw in ('not json', {'ready': True, 'count': True},
+                    {'ready': False, 'count': 2}, {'ready': True, 'count': '2'}):
+            with self.subTest(raw=raw):
+                self.assertIsNone(steps.verify_published(Browser(raw), 'p', 'caption', 0))
 
     def test_expired_login_and_invalid_values_are_not_zero_baselines(self):
         for raw in ({'ready': False, 'count': 0}, {'count': 0}, {'ready': True, 'count': '0'}, {'ready': True, 'count': -1}):
@@ -132,7 +150,7 @@ class RenderedCaptionTests(unittest.TestCase):
     def test_exact_unique_links_and_content_origin(self):
         import subprocess
         class DOM(Browser):
-            def call(self, name, args):
+            def call(self, name, args, **kwargs):
                 if name != 'browser_evaluate':
                     return super().call(name, args)
                 expression = args['expression']
@@ -150,3 +168,113 @@ class RenderedCaptionTests(unittest.TestCase):
         dom.origin = 'https://example.com'
         with self.assertRaises(RuntimeError):
             steps.count_posts(dom, 'p', 'caption')
+
+
+class ObservationTests(unittest.TestCase):
+    def test_delayed_exact_match_and_nonzero_baseline(self):
+        for baseline, values in ((0, [0, 0, 1]), (1, [1, 1, 2])):
+            now = [0.0]
+            def sleep(seconds): now[0] += seconds
+            with self.subTest(baseline=baseline), patch.object(steps, 'count_posts', side_effect=values) as count, patch('time.monotonic', side_effect=lambda: now[0]), patch('time.sleep', side_effect=sleep):
+                self.assertIs(steps.verify_published(Browser(), 'p', 'caption', baseline), True)
+                self.assertEqual(count.call_count, 3)
+
+    def test_unchanged_observations_are_finite(self):
+        now = [0.0]
+        def sleep(seconds): now[0] += seconds
+        with patch.object(steps, 'count_posts', return_value=1) as count, patch('time.monotonic', side_effect=lambda: now[0]), patch('time.sleep', side_effect=sleep):
+            self.assertIsNone(steps.verify_published(Browser(), 'p', 'caption', 1))
+            self.assertLessEqual(now[0], 45)
+            self.assertGreater(count.call_count, 1)
+            self.assertLessEqual(count.call_count, 16)
+
+    def test_inaccessible_or_late_observation_never_succeeds(self):
+        now = [0.0]
+        def late(*args, **kwargs):
+            now[0] = 46
+            return 2
+        for observation in (RuntimeError('transport'), late):
+            now[0] = 0
+            with self.subTest(observation=observation), patch.object(steps, 'count_posts', side_effect=observation), patch('time.monotonic', side_effect=lambda: now[0]):
+                self.assertIsNone(steps.verify_published(Browser(), 'p', 'caption', 1))
+
+    def test_each_observation_refetches_and_uses_same_deadline(self):
+        now = [0.0]
+        class DelayedBrowser(Browser):
+            def call(self, name, args, **kwargs):
+                self.deadlines.append(kwargs.get('deadline'))
+                result = super().call(name, args, **kwargs)
+                if name == 'browser_evaluate':
+                    n = sum(n == 'browser_navigate' for n, _ in self.calls)
+                    return {'ready': True, 'count': int(n >= 3)}
+                return result
+        b = DelayedBrowser()
+        b.deadlines = []
+        def sleep(seconds): now[0] += seconds
+        with patch('time.monotonic', side_effect=lambda: now[0]), patch('time.sleep', side_effect=sleep):
+            self.assertIs(steps.verify_published(b, 'p', 'caption', 0), True)
+        self.assertEqual(sum(n == 'browser_navigate' for n, _ in b.calls), 3)
+        self.assertEqual(set(b.deadlines), {45})
+
+
+class TransportDeadlineTests(unittest.TestCase):
+    def clients(self):
+        import importlib.util
+        for folder in ('tiktok-scheduler', 'tiktok-upload-simple'):
+            path = Path(__file__).resolve().parents[2] / folder / 'mcp_client.py'
+            spec = importlib.util.spec_from_file_location(folder + '_mcp', path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            yield module.MCP
+
+    def test_partial_response_times_out_and_complete_lines_are_preserved(self):
+        import os
+        from types import SimpleNamespace
+        for client in self.clients():
+            read_fd, write_fd = os.pipe()
+            try:
+                with os.fdopen(read_fd, 'rb') as stream:
+                    m = client.__new__(client)
+                    m.proc = SimpleNamespace(stdout=stream)
+                    os.write(write_fd, b'{"id":1')
+                    with patch('select.select', side_effect=[([stream], [], []), ([], [], [])]), self.assertRaises(TimeoutError):
+                        m.read(deadline=1000000000)
+                    os.write(write_fd, b'}\n{"id":2}\n')
+                    self.assertEqual(m.read()['id'], 1)
+                    self.assertEqual(m.read()['id'], 2)
+            finally:
+                os.close(write_fd)
+
+    def test_expired_deadline_sends_nothing(self):
+        from unittest.mock import Mock
+        for client in self.clients():
+            m = client.__new__(client)
+            m.send = Mock()
+            with self.assertRaises(TimeoutError):
+                m.request('tools/call', {}, deadline=0)
+            m.send.assert_not_called()
+
+    def test_blocked_request_pipe_respects_deadline(self):
+        import os
+        from types import SimpleNamespace
+        for client in self.clients():
+            read_fd, write_fd = os.pipe()
+            try:
+                with os.fdopen(write_fd, 'w') as stream:
+                    m = client.__new__(client)
+                    m.proc = SimpleNamespace(stdin=stream)
+                    with patch('select.select', return_value=([], [], [])), self.assertRaises(TimeoutError):
+                        m.send({'id': 1}, deadline=1000000000)
+                    self.assertTrue(os.get_blocking(stream.fileno()))
+            finally:
+                os.close(read_fd)
+
+    def test_buffered_notifications_cannot_extend_deadline(self):
+        from unittest.mock import Mock
+        for client in self.clients():
+            m = client.__new__(client)
+            m.next_id = 0
+            m.send = Mock()
+            m.read_buffer = b'{"method":"notice"}\n{"id":1}\n'
+            with patch('time.monotonic', side_effect=[0, 0, 2]), self.assertRaises(TimeoutError):
+                m.request('tools/call', {}, deadline=1)
