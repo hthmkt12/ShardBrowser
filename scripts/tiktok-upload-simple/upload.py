@@ -132,7 +132,7 @@ def main():
     ap.add_argument("--max-upload-attempts", type=int, default=3,
                     help="cap the GemLogin upload fallback loop (1..10, default 3)")
     ap.add_argument("--upload-done-selector", default="",
-                    help="override the 'Replace' upload-done XPath")
+                    help="override the 'Replace / Thay thế' upload-done XPath")
     ap.add_argument("--upload-done-timeout", type=int, default=30000)
     ap.add_argument("--delete-after-publish", action="store_true",
                     help="opt-in; deletes the local video ONLY after verified publish")

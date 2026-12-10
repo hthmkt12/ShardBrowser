@@ -9,10 +9,49 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from lxml import etree
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import upload_steps as steps
 import upload
+
+
+class UploadMarkerSelectorTests(unittest.TestCase):
+    def matches(self, markup):
+        return etree.HTML(markup).xpath(steps.REPLACE_MARKER)
+
+    def test_default_matches_english_and_vietnamese_rendered_labels(self):
+        self.assertEqual(upload.REPLACE_MARKER, steps.REPLACE_MARKER)
+        for label in ("Replace", "Thay thế"):
+            for content in (label, f"<span>{label}</span>"):
+                with self.subTest(label=label, content=content):
+                    matches = self.matches(
+                        '<button><div class="Button__content">'
+                        '<span data-icon="ArrowRepeat"></span>\n  '
+                        f'{content}  </div></button>'
+                    )
+                    self.assertEqual(len(matches), 1)
+                    self.assertEqual(matches[0].tag, "button")
+
+    def test_default_rejects_publish_and_stale_controls_without_matching_icon_and_label(self):
+        controls = (
+            '<button data-e2e="post_video_button" aria-disabled="false" '
+            'data-loading="false"><div>Đăng</div></button>'
+            '<div class="public-DraftEditor-content" contenteditable="true">caption</div>'
+            '<video src="stale-preview.mp4"></video>',
+            '<button><div>Thay thế</div></button>',
+            '<button><div>Replace</div></button>',
+            '<button><span data-icon="Other"></span><div>Thay thế</div></button>',
+            '<button><span data-icon="ArrowRepeat"></span><div>Đăng</div></button>',
+            '<span data-icon="ArrowRepeat"></span><button><div>Thay thế</div></button>',
+            '<button aria-label="Thay thế"><span data-icon="ArrowRepeat"></span>'
+            '<div>Đăng</div></button>',
+            '<button><span data-icon="ArrowRepeat"></span><div>Replace later</div></button>',
+        )
+        for markup in controls:
+            with self.subTest(markup=markup):
+                self.assertEqual(self.matches(markup), [])
 
 
 class FormTests(unittest.TestCase):

@@ -28,10 +28,10 @@ CAPTION = (
     "and @contenteditable='true']"
 )
 CAPTION_CSS = "div.public-DraftEditor-content[contenteditable='true']"
-# GemLogin 5vj4zpl: "Replace" marker = upload processed (locale sensitive).
+# Upload completion control: ArrowRepeat plus its rendered English/Vietnamese label.
 REPLACE_MARKER = (
     '//button[.//span[@data-icon="ArrowRepeat"] '
-    'and .//div[contains(text(), "Replace")]]'
+    'and (normalize-space(.)="Replace" or normalize-space(.)="Thay thế")]'
 )
 # GemLogin 3l42gkl: final Đăng button. Kept behind the two publish flags.
 POST_BUTTON = (

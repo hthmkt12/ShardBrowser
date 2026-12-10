@@ -28,15 +28,15 @@ Sau khi điền, driver rời editor bằng Tab và đọc lại `innerText` th�
 
 ## Giới hạn upload
 
-GemLogin có cạnh fallback `alvmy3v → o8trikq` không giới hạn số lần thử (tryCount cực lớn). Python cap lại bằng `--max-upload-attempts` (1..10, mặc định 3). Upload thất bại → dừng, không publish. Marker "Replace" (`5vj4zpl`) là tín hiệu duy nhất được chấp nhận cho upload hiện tại; không xác nhận được thì dừng, không publish. Lỗi MCP/transport/protocol không bị coi là marker vắng và không được thử đường khác.
+GemLogin có cạnh fallback `alvmy3v → o8trikq` không giới hạn số lần thử (tryCount cực lớn). Python cap lại bằng `--max-upload-attempts` (1..10, mặc định 3). Upload thất bại → dừng, không publish. Marker mặc định yêu cầu cùng một button có `span[data-icon="ArrowRepeat"]` và toàn bộ text sau chuẩn hóa khoảng trắng là `Replace` hoặc `Thay thế`, kể cả khi nhãn nằm trong phần tử con. Button phải hiển thị; không xác nhận được thì dừng, không publish. Lỗi MCP/transport/protocol không bị coi là marker vắng và không được thử đường khác.
 
-UI TikTok được quan sát trong dry-run ngày 10/12/2026 không hiển thị marker Replace cũ. Với UI đó, lệnh chuẩn hiện phải dừng an toàn ở gate marker, dù caption đúng và nút Đăng enabled. Kết quả dry-run trước đây dùng fallback không chứng nhận readiness cho phiên bản này. Chỉ dùng selector override sau khi đã chứng minh đó là tín hiệu của file vừa upload; không dùng editor, preview cũ hoặc nút Đăng làm override.
+Probe chỉ đọc ngày 10/12/2026 quan sát file vừa chọn tăng tiến độ đến `Đã tải lên`, rồi xuất hiện button `Thay thế` có icon ArrowRepeat; XPath cũ chỉ nhận `Replace` nên dừng an toàn. Selector mặc định hiện nhận cả hai nhãn này. Bằng chứng probe xác nhận control tiếng Việt, chưa chứng nhận một dry-run hoàn chỉnh với selector đã sửa. Kết quả dry-run trước đây dùng fallback không chứng nhận readiness cho phiên bản này. Chỉ dùng selector override sau khi đã chứng minh đó là tín hiệu của file vừa upload; không dùng editor, preview cũ hoặc nút Đăng làm override.
 
 ## Selector cần kiểm tra live trước khi `--post`
 
 1. `//button[@role="button" and contains(@class, "upload-stage-btn")]` (`alvmy3v`) — gemlogin target là **button**, driver target `input[type=file]`. Xem lại `input` có sẵn hay phải click button trước.
 2. `//span[contains(@class, "TUXText--weight-medium") ...]` (`tn6f5tr`) — quá chung, không dùng làm gate; thay bằng marker Replace/caption.
-3. `//button[.//span[@data-icon="ArrowRepeat"] and .//div[contains(text(), "Replace")]]` (`5vj4zpl`) — nhạy locale; override bằng `--upload-done-selector`.
+3. `//button[.//span[@data-icon="ArrowRepeat"] and (normalize-space(.)="Replace" or normalize-space(.)="Thay thế")]` (`5vj4zpl`) — nhận nhãn tiếng Anh/Việt; locale khác cần `--upload-done-selector` đã kiểm chứng.
 4. CAPTION `//div[contains(@class, "public-DraftEditor-content") and @contenteditable='true']` (`5e31gvn`).
 5. `//button[@data-e2e="post_video_button"]` (`3l42gkl`) — chỉ dùng để kiểm tra form cuối sau marker upload hiện tại; enabled Đăng không phải upload-readiness marker và không được dùng làm fallback.
 6. `input[type=file]` — xác nhận `browser_set_files` hoạt động khi input ẩn.
@@ -55,3 +55,7 @@ Video local chỉ được xoá khi xác minh thành công; `Chưa xác minh` lu
 Nếu đã xác minh đăng nhưng xoá video local bị lỗi, kết quả vẫn là `Đăng thành công`; log yêu cầu dọn file thủ công.
 
 Verifier quan sát tối đa 45 giây theo đồng hồ monotonic sau publish, mở lại Content giữa các lần đọc và nghỉ tối đa 3 giây khi số bài khớp chưa tăng. Deadline chung áp dụng cho chờ phản hồi MCP, kể cả navigation/readiness/evaluate; lỗi hoặc hết hạn vẫn là `Chưa xác minh`, không bấm Đăng lại. Đây là ngân sách thực dụng, không bảo đảm TikTok sẽ hiển thị bài trong 45 giây. Lệnh browser đã gửi có thể còn kết thúc phía MCP sau khi client hết hạn; không dùng phản hồi trễ để tuyên bố thành công.
+
+## Kiểm thử offline
+
+Chạy `python3 scripts/tiktok-upload-simple/tests/test_form_checks.py` từ root repo. Các test XPath dùng `lxml` trong môi trường kiểm thử để thực thi selector trên DOM fixture; driver không cần dependency này. Test không mở browser hoặc đăng bài.
