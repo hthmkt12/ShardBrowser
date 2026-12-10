@@ -59,25 +59,95 @@ def open_upload_page(mcp, pid):
     return raw.strip().lower() == "true" if isinstance(raw, str) else bool(raw)
 
 
+def _observe_upload_after_error(mcp, pid, video_name):
+    """One bounded read of the live page after a set-files error.
+
+    Returns 'uploading' (the same upload may be continued), 'clean' (no upload
+    started, a bounded retry is allowed) or 'ambiguous'. Any tool error,
+    non-JSON payload or unexpected shape is 'ambiguous', never permission to
+    resubmit. The filename is matched to video_name; no stronger media identity
+    is claimed.
+    """
+    expr = f"""(() => {{
+      const name = {json.dumps(video_name)};
+      const text = document.body ? (document.body.innerText || '') : '';
+      const inputs = document.querySelectorAll('input[type=file]').length;
+      const editors = [...document.querySelectorAll('.public-DraftEditor-content[contenteditable="true"]')]
+        .filter(e => e.getClientRects().length).length;
+      const node = document.evaluate({json.dumps(REPLACE_MARKER)}, document, null,
+        XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      const marker = !!node && !!node.getClientRects().length;
+      const filename = name && text.includes(name) ? name : null;
+      const pct = text.match(/(\\d+(?:[.,]\\d+)?)\\s*%/);
+      const progress = pct ? parseFloat(pct[1].replace(',', '.')) : null;
+      return JSON.stringify({{url: location.href, input: inputs, editor: editors,
+        marker: marker, filename: filename, progress: progress}});
+    }})()"""
+    try:
+        raw = _js(mcp, pid, expr)
+        state = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(state, dict):
+            return "ambiguous"
+        inputs = state.get("input")
+        editors = state.get("editor")
+        marker = state.get("marker")
+        filename = state.get("filename")
+        progress = state.get("progress")
+        if (type(inputs) is not int or type(editors) is not int
+                or type(marker) is not bool):
+            return "ambiguous"
+        if filename is not None and filename != video_name:
+            return "ambiguous"
+        if progress is not None and type(progress) not in (int, float):
+            return "ambiguous"
+        matched = filename == video_name
+        in_progress = matched and ((type(progress) in (int, float) and progress > 0)
+                                   or ((marker or editors > 0) and inputs == 0))
+        if in_progress:
+            return "uploading"
+        clean = (inputs >= 1 and not matched and not marker
+                 and editors == 0 and not progress)
+        return "clean" if clean else "ambiguous"
+    except Exception:
+        return "ambiguous"
+
+
 def set_video(mcp, pid, video_path, attempts=3):
     """Bounded port of GemLogin alvmy3v + its UNBOUNDED fallback edge.
 
     Returns True once the caption editor appears, allowing form preparation.
     This is not upload readiness; the driver must still require upload_done.
-    The GemLogin loop retries a new random video forever; here retries are
-    capped and a failed upload never leads to a publish.
+    A set-files error that landed late is observed once and continued with the
+    same upload; an ambiguous page stops instead of resubmitting the file.
     """
+    video_name = Path(video_path).name
     last = ""
     for attempt in range(1, attempts + 1):
+        same_upload = False
+        stage = "wait_input"
         try:
             mcp.call("browser_wait_for_selector", {
                 "profile_id": pid, "selector": FILE_INPUT,
                 "state": "attached", "timeout_ms": 20000,
             })
+            stage = "set_files"
             mcp.call("browser_set_files", {
                 "profile_id": pid, "selector": FILE_INPUT,
                 "paths": [str(video_path)],
             })
+        except Exception as exc:
+            last = str(exc)
+            if stage == "set_files":
+                observed = _observe_upload_after_error(mcp, pid, video_name)
+                if observed == "ambiguous":
+                    return False
+                # 'uploading' continues this same upload; only 'clean' may retry.
+                same_upload = observed == "uploading"
+            if not same_upload:
+                if attempt < attempts:
+                    _wait(mcp, pid, 1000)
+                continue
+        try:
             mcp.call("browser_wait_for_selector", {
                 "profile_id": pid, "selector": CAPTION,
                 "state": "visible", "timeout_ms": 30000,
@@ -85,6 +155,9 @@ def set_video(mcp, pid, video_path, attempts=3):
             return True
         except Exception as exc:
             last = str(exc)
+            if same_upload:
+                # The side effect already landed; never resubmit on a slow editor.
+                return False
             if attempt < attempts:
                 _wait(mcp, pid, 1000)
     print(f"  upload failed after {attempts} attempt(s): {last[:200]}")
@@ -100,8 +173,9 @@ def fill_caption(mcp, pid, caption):
     mcp.call("browser_click", {"profile_id": pid, "selector": CAPTION_CSS})
     mcp.call("browser_press", {"profile_id": pid, "key": "Control+A"})
     mcp.call("browser_press", {"profile_id": pid, "key": "Backspace"})
-    mcp.call("browser_type", {"profile_id": pid, "selector": CAPTION_CSS,
-                                "text": caption, "delay_ms": 20})
+    # One insertText event delivers the whole caption (diacritics, emoji, LF),
+    # so a Draft.js re-render cannot move the caret between characters.
+    mcp.call("browser_insert_text", {"profile_id": pid, "text": caption})
     # Blur without Enter: Enter can accept a hashtag suggestion or submit text.
     mcp.call("browser_press", {"profile_id": pid, "key": "Tab"})
     _wait(mcp, pid, 500)

@@ -66,8 +66,8 @@ class FormTests(unittest.TestCase):
         steps.fill_caption(browser, "p", caption)
         calls = [(a.args[0], a.args[1]) for a in browser.call.call_args_list]
         self.assertIn(("browser_press", {"profile_id":"p", "key":"Control+A"}), calls)
-        self.assertIn(("browser_type", {"profile_id":"p", "selector":steps.CAPTION_CSS,
-                                          "text":caption, "delay_ms":20}), calls)
+        self.assertIn(("browser_insert_text", {"profile_id":"p", "text":caption}), calls)
+        self.assertFalse(any(name == "browser_type" for name, _ in calls))
         for retained in ("stale" + caption, caption[:-1], caption.replace("\n", "")):
             browser.call.return_value = self.state(retained)
             with self.subTest(retained=retained), self.assertRaises(RuntimeError):
@@ -129,6 +129,67 @@ class FormTests(unittest.TestCase):
             click.assert_not_called()
             verify.assert_not_called()
             video.unlink.assert_not_called()
+
+    def test_fill_caption_mismatch_never_clicks_publish(self):
+        args = SimpleNamespace(profile="p", post=True, confirm_selectors=True,
+            max_upload_attempts=1, upload_done_selector="", upload_done_timeout=10,
+            delete_after_publish=True)
+        client = Mock()
+        client.call.return_value = "ok"
+        row = {"Nội dung": "caption", "Link video": "/tmp/unused.mp4"}
+        with contextlib.ExitStack() as stack:
+            for name, value in (("profile_for", "p"), ("count_posts", 2),
+                                ("open_upload_page", True), ("set_video", True)):
+                stack.enter_context(patch.object(upload, name, return_value=value))
+            stack.enter_context(patch.object(steps, "read_form",
+                                             return_value=self.state("caption rotated")))
+            click = stack.enter_context(patch.object(upload, "click_publish"))
+            verify = stack.enter_context(patch.object(upload, "verify_published"))
+            status = upload.process(client, row, args, Mock())
+        self.assertEqual(status, "Đăng thất bại")
+        click.assert_not_called()
+        verify.assert_not_called()
+
+    def test_late_effect_with_missing_marker_never_clicks_publish(self):
+        video = Path("/tmp/upload-candidate.mp4")
+        calls = []
+
+        def call(name, args):
+            calls.append((name, args))
+            if name == "browser_set_files":
+                raise TimeoutError("locator.setInputFiles: Timeout 15000ms exceeded")
+            if name == "browser_evaluate":
+                return json.dumps({
+                    "url": "https://www.tiktok.com/tiktokstudio/upload",
+                    "input": 0, "editor": 1, "marker": False,
+                    "filename": video.name, "progress": 50,
+                })
+            if name == "browser_wait_for_selector":
+                if args["selector"] == steps.REPLACE_MARKER:
+                    raise TimeoutError("current upload marker absent")
+                return "visible"
+            return "ok"
+
+        client = Mock()
+        client.call.side_effect = call
+        args = SimpleNamespace(profile="p", post=True, confirm_selectors=True,
+            max_upload_attempts=3, upload_done_selector="", upload_done_timeout=10,
+            delete_after_publish=True)
+        row = {"Nội dung": "caption", "Link video": str(video)}
+        with contextlib.ExitStack() as stack:
+            for name, value in (("profile_for", "p"), ("count_posts", 2),
+                                ("open_upload_page", True)):
+                stack.enter_context(patch.object(upload, name, return_value=value))
+            stack.enter_context(patch.object(upload, "prepare_form"))
+            click = stack.enter_context(patch.object(upload, "click_publish"))
+            verify = stack.enter_context(patch.object(upload, "verify_published"))
+            status = upload.process(client, row, args, video)
+        self.assertEqual(status, "Đăng thất bại")
+        click.assert_not_called()
+        verify.assert_not_called()
+        self.assertEqual(len([c for c in calls if c[0] == "browser_set_files"]), 1)
+        self.assertTrue(any(c[0] == "browser_wait_for_selector" and
+                            c[1]["selector"] == steps.REPLACE_MARKER for c in calls))
 
     def test_dry_run_and_post_verifier_delegation(self):
         status, click, verify, video = self.run_process(post=False)
@@ -207,6 +268,156 @@ class FormTests(unittest.TestCase):
                 with patch.object(upload, "MCP") as mcp, patch.object(sys, "argv", ["upload.py", "--sheet", str(sheet), "--run", flag]), self.assertRaises(SystemExit):
                     upload.main()
                 mcp.assert_not_called()
+
+
+LONG_CAPTION = (
+    "Endurance bị mắc kẹt trong băng: hành trình sinh tồn của Shackleton và "
+    "28 thủy thủ giữa biển Weddell. Hoạt hình minh họa với thuyết minh tiếng Anh. "
+    "#Endurance #Shackleton #LichSu #KhoaHoc #HoatHinh"
+)
+ROTATED_CAPTION = (
+    "h sinh tồn của Shackleton và 28 thủy thủ giữa biển Weddell. Hoạt hình "
+    "minh họa với thuyết minh tiếng Anh. #Endurance #ShackleEndurance bị mắc "
+    "kẹt trong băng: hành trn"
+)
+
+
+class LateUploadEffectTests(unittest.TestCase):
+    def _client(self, observed_state, video_name="x.mp4"):
+        calls = []
+        client = Mock()
+
+        def call(name, args):
+            calls.append((name, args))
+            if name == "browser_set_files":
+                raise TimeoutError(
+                    "locator.setInputFiles: Timeout 15000ms exceeded; "
+                    "locator resolved to input[type=file]")
+            if name == "browser_wait_for_selector":
+                return "attached" if args["selector"] == steps.FILE_INPUT else "visible"
+            if name == "browser_evaluate":
+                return json.dumps(observed_state)
+            return "ok"
+
+        client.call.side_effect = call
+        return client, calls
+
+    def test_late_effect_continues_with_zero_set_files_retry(self):
+        client, calls = self._client({
+            "url": "https://www.tiktok.com/tiktokstudio/upload",
+            "input": 0, "editor": 1, "marker": True,
+            "filename": "x.mp4", "progress": 100,
+        })
+        self.assertIs(steps.set_video(client, "p", Path("/tmp/x.mp4"), attempts=3), True)
+        self.assertEqual(len([c for c in calls if c[0] == "browser_set_files"]), 1)
+        self.assertEqual(len([c for c in calls if c[0] == "browser_evaluate"]), 1)
+        self.assertFalse(any(c[0] in ("browser_navigate", "browser_click") for c in calls))
+        caption_waits = [c for c in calls if c[0] == "browser_wait_for_selector" and
+                         c[1]["selector"] == steps.CAPTION]
+        self.assertEqual(len(caption_waits), 1)
+
+    def test_ambiguous_state_stops_with_zero_set_files_retry(self):
+        client, calls = self._client({
+            "url": "https://www.tiktok.com/tiktokstudio/upload",
+            "input": 0, "editor": 0, "marker": False,
+            "filename": None, "progress": None,
+        })
+        self.assertIs(steps.set_video(client, "p", Path("/tmp/x.mp4"), attempts=3), False)
+        self.assertEqual(len([c for c in calls if c[0] == "browser_set_files"]), 1)
+        self.assertFalse(any(c[0] == "browser_wait_for_selector" and
+                             c[1]["selector"] == steps.CAPTION for c in calls))
+
+    def test_unreadable_observation_is_ambiguous_and_never_resubmits(self):
+        for raw in ("not json", None, True, {"input": "1"},
+                    RuntimeError("MCP evaluate failed")):
+            with self.subTest(raw=raw):
+                calls = []
+                client = Mock()
+
+                def call(name, args, raw=raw):
+                    calls.append((name, args))
+                    if name == "browser_set_files":
+                        raise TimeoutError("locator.setInputFiles: Timeout 15000ms exceeded")
+                    if name == "browser_evaluate":
+                        if isinstance(raw, Exception):
+                            raise raw
+                        return raw
+                    return "ok"
+
+                client.call.side_effect = call
+                self.assertIs(steps.set_video(client, "p", Path("/tmp/x.mp4"), attempts=3), False)
+                self.assertEqual(len([c for c in calls if c[0] == "browser_set_files"]), 1)
+
+    def test_clean_no_upload_state_may_use_bounded_retry(self):
+        calls = []
+        client = Mock()
+
+        def call(name, args):
+            calls.append((name, args))
+            if name == "browser_set_files":
+                raise TimeoutError("locator.setInputFiles: Timeout 15000ms exceeded")
+            if name == "browser_evaluate":
+                return json.dumps({
+                    "url": "https://www.tiktok.com/tiktokstudio/upload",
+                    "input": 1, "editor": 0, "marker": False,
+                    "filename": None, "progress": None,
+                })
+            return "ok"
+
+        client.call.side_effect = call
+        self.assertIs(steps.set_video(client, "p", Path("/tmp/x.mp4"), attempts=3), False)
+        self.assertEqual(len([c for c in calls if c[0] == "browser_set_files"]), 3)
+        self.assertEqual(len([c for c in calls if c[0] == "browser_evaluate"]), 3)
+
+
+class LongCaptionFidelityTests(unittest.TestCase):
+    def state(self, caption, **changes):
+        return dict(caption=caption, audience="Mọi người", immediate=True,
+                    upload=True, ready=True, **changes)
+
+    def call_args(self, browser):
+        return [(a.args[0], a.args[1]) for a in browser.call.call_args_list]
+
+    def test_atomic_insert_receives_full_unicode_caption(self):
+        browser = Mock()
+        browser.call.return_value = self.state(LONG_CAPTION)
+        steps.fill_caption(browser, "p", LONG_CAPTION)
+        calls = self.call_args(browser)
+        self.assertIn(("browser_insert_text", {"profile_id": "p", "text": LONG_CAPTION}), calls)
+        self.assertFalse(any(name == "browser_type" for name, _ in calls))
+        for key in ("Control+A", "Backspace", "Tab"):
+            self.assertTrue(any(name == "browser_press" and args["key"] == key
+                                for name, args in calls))
+        self.assertTrue(any(name == "browser_click" and
+                            args["selector"] == steps.CAPTION_CSS for name, args in calls))
+
+    def test_reproduced_rotation_is_rejected(self):
+        browser = Mock()
+        browser.call.return_value = self.state(ROTATED_CAPTION)
+        with self.assertRaisesRegex(RuntimeError, "không khớp sheet"):
+            steps.fill_caption(browser, "p", LONG_CAPTION)
+
+    def test_diacritic_tail_newline_and_suffix_loss_are_rejected(self):
+        cases = (
+            (LONG_CAPTION, LONG_CAPTION.replace("ì", "i", 1)),
+            (LONG_CAPTION, LONG_CAPTION[:-30]),
+            (LONG_CAPTION, LONG_CAPTION + " extra"),
+            ("Dòng một #x\nDòng hai #y", "Dòng một #xDòng hai #y"),
+        )
+        for caption, observed in cases:
+            with self.subTest(observed=observed[-12:]):
+                browser = Mock()
+                browser.call.return_value = self.state(observed)
+                with self.assertRaises(RuntimeError):
+                    steps.fill_caption(browser, "p", caption)
+
+    def test_emoji_hashtag_newline_roundtrip(self):
+        caption = "🌭 Bones & 🦴 #HoáThạch #KhoaHoc\nDòng hai có dấu: Ngày mai"
+        browser = Mock()
+        browser.call.return_value = self.state(caption)
+        steps.fill_caption(browser, "p", caption)
+        self.assertIn(("browser_insert_text", {"profile_id": "p", "text": caption}),
+                      self.call_args(browser))
 
 
 if __name__ == "__main__":
