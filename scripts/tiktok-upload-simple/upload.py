@@ -3,7 +3,7 @@
 
 Safety ladder:
   (no flags)                        PLAN ONLY — no MCP or browser call at all
-  --run                             open profile, upload, fill caption, STOP before publish
+  --run                             open profile, upload, fill caption, verify current-upload marker, STOP before publish
   --run --post --confirm-selectors  also click Đăng and verify via Content manager
 
 Reads ONE row (video path + caption) from a CSV/XLSX sheet. The local video is
@@ -34,7 +34,9 @@ from upload_steps import (  # noqa: E402
     UPLOAD_URL,
     click_publish,
     count_posts,
-    fill_caption,
+    prepare_form,
+    check_publish_form,
+    validate_caption,
     open_upload_page,
     set_video,
     upload_done,
@@ -69,10 +71,10 @@ def profile_for(mcp, name):
 
 
 def process(mcp, row, args, video):
+    caption = validate_caption(row.get(COL_CAPTION) or "")
     name = (args.profile or row.get(COL_PROFILE) or "tiktok-auto").strip()
     pid = profile_for(mcp, name)
     mcp.call("start_profile", {"id": pid, "headless": False})
-    caption = (row.get(COL_CAPTION) or "").strip()
     publish = args.post and args.confirm_selectors
     # Baseline only matters for a real publish; count from zero would falsely
     # report success when a post with the same caption already exists.
@@ -84,13 +86,14 @@ def process(mcp, row, args, video):
             return "Chưa đăng nhập"
         if not set_video(mcp, pid, video, args.max_upload_attempts):
             return "Upload thất bại"
-        fill_caption(mcp, pid, caption)
+        prepare_form(mcp, pid, caption)
         done = upload_done(mcp, pid, args.upload_done_selector or REPLACE_MARKER,
                            args.upload_done_timeout)
         print(f"  upload-done marker: {'confirmed' if done else 'UNCONFIRMED'}")
         if not done:
             print("  KHÔNG bấm Đăng: chưa xác nhận video đã tải xong")
             return "Chưa đăng"
+        check_publish_form(mcp, pid, caption)
         if not publish:
             print("  DRY-RUN: KHÔNG bấm Đăng; cần --run --post --confirm-selectors")
             return "Chưa đăng"
@@ -152,18 +155,19 @@ def main():
     video = Path(video_raw).expanduser()
     if not video.is_absolute():
         video = (sheet.parent / video).resolve()
-    caption = (row.get(COL_CAPTION) or "").strip()
+    caption = validate_caption(row.get(COL_CAPTION) or "")
     publish = args.post and args.confirm_selectors
 
     print(f"sheet:  {sheet}")
     print(f"row:    {args.row}/{len(rows)}")
     print(f"video:  {video} ({'exists' if video.exists() else 'MISSING'})")
-    print(f"caption: {caption[:120]!r}")
+    print(f"caption: {caption!r}")
+    print("audience: Public / Mọi người | timing: immediate / Bây giờ")
     print(f"profile: {args.profile or (row.get(COL_PROFILE) or 'tiktok-auto').strip()}")
     print(f"upload URL: {UPLOAD_URL}")
     print(f"upload-stage button (gemlogin): {UPLOAD_STAGE_BUTTON}")
     print(f"file selector: {FILE_INPUT} | caption selector: {CAPTION}")
-    print(f"upload-done marker: {args.upload_done_selector or REPLACE_MARKER}")
+    print(f"upload readiness marker (no Đăng fallback): {args.upload_done_selector or REPLACE_MARKER}")
     print(f"max upload attempts: {args.max_upload_attempts}")
     print(f"flags: --run={args.run} --post={args.post} "
           f"--confirm-selectors={args.confirm_selectors} "

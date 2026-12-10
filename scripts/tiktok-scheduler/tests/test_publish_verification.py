@@ -103,7 +103,8 @@ class CallerTests(unittest.TestCase):
                     for name, value in (("profile_for", "p"), ("count_posts", 1),
                                         ("fill_schedule", None), ("apply_visibility", "0"),
                                         ("apply_comments", "true"), ("open_upload_page", True),
-                                        ("set_video", True), ("fill_caption", None), ("upload_done", True)):
+                                        ("set_video", True), ("fill_caption", None), ("upload_done", True),
+                                        ("prepare_form", None), ("check_publish_form", None)):
                         if hasattr(module, name):
                             stack.enter_context(patch.object(module, name, return_value=value))
                     if hasattr(module, "plan_publish"):

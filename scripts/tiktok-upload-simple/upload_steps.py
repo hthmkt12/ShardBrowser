@@ -11,7 +11,7 @@ import sys
 
 # Use the same observation contract as scheduler and cart/music.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tiktok-scheduler"))
-from publish_steps import count_posts, verify_published  # noqa: E402,F401
+from publish_steps import apply_visibility, count_posts, verify_published  # noqa: E402,F401
 
 UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload?from=webapp"
 CONTENT_URL = "https://www.tiktok.com/tiktokstudio/content"
@@ -27,6 +27,7 @@ CAPTION = (
     "//div[contains(@class, 'public-DraftEditor-content') "
     "and @contenteditable='true']"
 )
+CAPTION_CSS = "div.public-DraftEditor-content[contenteditable='true']"
 # GemLogin 5vj4zpl: "Replace" marker = upload processed (locale sensitive).
 REPLACE_MARKER = (
     '//button[.//span[@data-icon="ArrowRepeat"] '
@@ -61,7 +62,8 @@ def open_upload_page(mcp, pid):
 def set_video(mcp, pid, video_path, attempts=3):
     """Bounded port of GemLogin alvmy3v + its UNBOUNDED fallback edge.
 
-    Returns True once the caption editor appears (proof the file was accepted).
+    Returns True once the caption editor appears, allowing form preparation.
+    This is not upload readiness; the driver must still require upload_done.
     The GemLogin loop retries a new random video forever; here retries are
     capped and a failed upload never leads to a publish.
     """
@@ -90,33 +92,114 @@ def set_video(mcp, pid, video_path, attempts=3):
 
 
 def fill_caption(mcp, pid, caption):
-    """browser_fill clears the editor, so GemLogin's Ctrl+A/Delete is redundant."""
-    mcp.call("browser_fill", {"profile_id": pid, "selector": CAPTION, "text": caption})
+    """Replace Draft.js content through real keyboard events, then read it back."""
+    validate_caption(caption)
+    # Draft.js keeps old blocks when Playwright fill is applied to the
+    # contenteditable; select/delete first, then insert text into the focused
+    # editor so React receives the same input path as a user.
+    mcp.call("browser_click", {"profile_id": pid, "selector": CAPTION_CSS})
+    mcp.call("browser_press", {"profile_id": pid, "key": "Control+A"})
+    mcp.call("browser_press", {"profile_id": pid, "key": "Backspace"})
+    mcp.call("browser_type", {"profile_id": pid, "selector": CAPTION_CSS,
+                                "text": caption, "delay_ms": 20})
+    # Blur without Enter: Enter can accept a hashtag suggestion or submit text.
+    mcp.call("browser_press", {"profile_id": pid, "key": "Tab"})
+    _wait(mcp, pid, 500)
+    observed = read_form(mcp, pid).get("caption")
+    if observed != caption:
+        raise RuntimeError(f"Caption đọc lại không khớp sheet: {observed!r}; kiểm tra giới hạn ký tự và editor, không đăng")
 
 
-def upload_done(mcp, pid, marker, timeout_ms=30000):
-    """Bounded gate on the GemLogin 'Replace' marker (node 5vj4zpl).
-
-    GemLogin sets throwError:false, which silently passes when the marker is
-    absent. Here an unconfirmed marker is a hard STOP before publish.
-    """
-    try:
-        mcp.call("browser_wait_for_selector", {
-            "profile_id": pid, "selector": marker,
-            "state": "visible", "timeout_ms": timeout_ms,
-        })
-        return True
-    except Exception as exc:
-        print(f"  upload-done marker not confirmed: {str(exc)[:160]}")
-        return False
+def validate_caption(caption):
+    if not isinstance(caption, str) or not caption.strip():
+        raise ValueError("Caption phải là văn bản không trống trong cột Nội dung")
+    if any(ord(c) < 32 and c != "\n" or 0xD800 <= ord(c) <= 0xDFFF for c in caption):
+        raise ValueError("Caption chứa ký tự điều khiển không hỗ trợ; dùng xuống dòng LF trong sheet")
+    return caption
 
 
-def click_publish(mcp, pid):
-    """Irreversible. Only the driver may call it, after its two safety flags."""
+def read_form(mcp, pid):
+    """Read rendered controls, never infer success from a setter response."""
+    expr = f"""(() => {{
+      const editors = document.querySelectorAll('.public-DraftEditor-content[contenteditable="true"]');
+      const triggers = document.querySelectorAll('[data-e2e="video_visibility_container"] button.Select__trigger');
+      const radios = [...document.querySelectorAll('input[name="postSchedule"]')];
+      const now = radios.find(x => x.value === 'post_now');
+      const schedule = radios.find(x => x.value === 'schedule');
+      const button = document.evaluate({json.dumps(POST_BUTTON)}, document, null,
+        XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      return JSON.stringify({{
+        upload: location.origin === 'https://www.tiktok.com' && location.pathname === '/tiktokstudio/upload',
+        caption: editors.length === 1 && editors[0].getClientRects().length ? (editors[0].innerText || '') : null,
+        audience: triggers.length === 1 && triggers[0].getClientRects().length ? triggers[0].innerText.trim() : null,
+        immediate: radios.length === 2 && !!now && !!schedule && now.checked &&
+          now.getAttribute('aria-checked') === 'true' && !schedule.checked &&
+          schedule.getAttribute('aria-checked') === 'false',
+        ready: !!button && !!button.getClientRects().length && button.getAttribute('aria-disabled') !== 'true' && button.getAttribute('data-loading') !== 'true'
+      }});
+    }})()"""
+    raw = _js(mcp, pid, expr)
+    state = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(state, dict):
+        raise RuntimeError("Không đọc được form upload; không đăng")
+    return state
+
+
+def verify_form(mcp, pid, caption):
+    state = read_form(mcp, pid)
+    if (state.get("upload") is not True or state.get("caption") != caption
+            or state.get("audience") not in ("Mọi người", "Everyone", "Public")
+            or state.get("immediate") is not True or state.get("ready") is not True):
+        raise RuntimeError("Form chưa khớp caption / Mọi người / Bây giờ hoặc chưa sẵn sàng; không đăng")
+    return state
+
+
+def prepare_form(mcp, pid, caption):
+    fill_caption(mcp, pid, caption)
+    # Existing shared helper selects value 0; verify its rendered label below.
+    selected = apply_visibility(mcp, pid, "Mọi người")
+    # MCP decodes the JSON scalar string "0" into the integer 0.
+    if not (selected == "0" or type(selected) is int and selected == 0):
+        raise RuntimeError("Không chọn được Mọi người; không đăng")
+    result = _js(mcp, pid, """(() => {
+      const now = document.querySelector('input[name="postSchedule"][value="post_now"]');
+      if (!now || now.disabled) return false;
+      now.click(); return true;
+    })()""")
+    if result is not True:
+        raise RuntimeError("Không chọn được Bây giờ; không đăng")
+    _wait(mcp, pid, 500)
+
+
+def check_publish_form(mcp, pid, caption):
+    """Same settled-form gate for dry-run and publish, after upload readiness."""
     mcp.call("browser_wait_for_selector", {
         "profile_id": pid, "selector": POST_BUTTON,
         "state": "visible", "timeout_ms": 60000,
     })
+    verify_form(mcp, pid, caption)
+    _wait(mcp, pid, 500)
+    state = verify_form(mcp, pid, caption)
+    print(f"  form confirmed: caption={state['caption']!r}; audience={state['audience']}; timing=Bây giờ")
+    return state
+
+
+def upload_done(mcp, pid, marker, timeout_ms=30000):
+    """Require a current-upload marker; never infer readiness from Đăng.
+
+    A missing/changed marker and an MCP/tool failure both stop the workflow. In
+    particular, an enabled post button can belong to a restored draft and is
+    only checked later as a final form control, never as upload readiness.
+    """
+    mcp.call("browser_wait_for_selector", {
+        "profile_id": pid, "selector": marker,
+        "state": "visible", "timeout_ms": timeout_ms,
+    })
+    return True
+
+
+def click_publish(mcp, pid):
+    """Irreversible. Only the driver may call it, after its two safety flags."""
     expr = f"""(() => {{
       const b = document.evaluate({json.dumps(POST_BUTTON)}, document, null,
         XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;

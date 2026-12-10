@@ -18,9 +18,19 @@ Một dòng dữ liệu = một video + một caption. Cột: `Profile,Nội dun
 
 Profile ShardBrowser là persistent: tạo mới nếu chưa có, **đăng nhập TikTok bằng tay một lần** trong cửa sổ profile đó.
 
+## Caption, quyền xem và đăng ngay
+
+Lệnh chuẩn luôn thay toàn bộ caption hiện tại bằng nguyên văn ô `Nội dung`, chủ động chọn **Public / Mọi người** và **immediate / Bây giờ**; không kế thừa quyền xem hoặc lịch của draft trước. PLAN ONLY in đầy đủ ba giá trị này mà không mở browser. Không có thêm cột hay flag cho quyền xem/lịch.
+
+Caption phải là chuỗi không trống; giữ nguyên khoảng trắng, Unicode, emoji, hashtag và xuống dòng LF. Ký tự điều khiển khác LF (kể cả CR/tab) và surrogate không hợp lệ bị từ chối trước khi mở profile. Với CSV nhiều dòng, đặt ô caption trong dấu ngoặc kép theo chuẩn CSV. Không cắt caption để vừa giới hạn TikTok: nếu editor giữ thiếu hoặc đổi nội dung, lệnh dừng và yêu cầu kiểm tra sheet/editor.
+
+Sau khi điền, driver rời editor bằng Tab và đọc lại `innerText` thực tế. Sau **marker Replace/Thay thế của lần upload hiện tại** và nút Đăng sẵn sàng, driver kiểm tra caption khớp toàn bộ, nhãn Mọi người và trạng thái radio Bây giờ được chọn / Lên lịch bỏ chọn hai lần cách nhau 500 ms. Nút Đăng enabled chỉ là kiểm tra form cuối, không chứng minh file mới đã sẵn sàng; không có fallback từ marker sang nút Đăng. Không đọc được marker, không khớp hoặc lỗi MCP/tool đều dừng trước `click_publish`. Selector `--upload-done-selector` vẫn là hard gate: marker tùy chọn phải hiện diện, nếu không thì dừng. `--run` dùng cùng chuẩn bị và kiểm tra này rồi dừng, không đăng. Lỗi trước click vẫn là `Đăng thất bại` hoặc `Chưa đăng`, không phải `Chưa xác minh` sau click.
+
 ## Giới hạn upload
 
-GemLogin có cạnh fallback `alvmy3v → o8trikq` không giới hạn số lần thử (tryCount cực lớn). Python cap lại bằng `--max-upload-attempts` (1..10, mặc định 3). Upload thất bại → dừng, không publish. Marker "Replace" (`5vj4zpl`) có `throwError:false` trong GemLogin; ở đây không xác nhận được thì cũng dừng, không publish.
+GemLogin có cạnh fallback `alvmy3v → o8trikq` không giới hạn số lần thử (tryCount cực lớn). Python cap lại bằng `--max-upload-attempts` (1..10, mặc định 3). Upload thất bại → dừng, không publish. Marker "Replace" (`5vj4zpl`) là tín hiệu duy nhất được chấp nhận cho upload hiện tại; không xác nhận được thì dừng, không publish. Lỗi MCP/transport/protocol không bị coi là marker vắng và không được thử đường khác.
+
+UI TikTok được quan sát trong dry-run ngày 10/12/2026 không hiển thị marker Replace cũ. Với UI đó, lệnh chuẩn hiện phải dừng an toàn ở gate marker, dù caption đúng và nút Đăng enabled. Kết quả dry-run trước đây dùng fallback không chứng nhận readiness cho phiên bản này. Chỉ dùng selector override sau khi đã chứng minh đó là tín hiệu của file vừa upload; không dùng editor, preview cũ hoặc nút Đăng làm override.
 
 ## Selector cần kiểm tra live trước khi `--post`
 
@@ -28,7 +38,7 @@ GemLogin có cạnh fallback `alvmy3v → o8trikq` không giới hạn số lầ
 2. `//span[contains(@class, "TUXText--weight-medium") ...]` (`tn6f5tr`) — quá chung, không dùng làm gate; thay bằng marker Replace/caption.
 3. `//button[.//span[@data-icon="ArrowRepeat"] and .//div[contains(text(), "Replace")]]` (`5vj4zpl`) — nhạy locale; override bằng `--upload-done-selector`.
 4. CAPTION `//div[contains(@class, "public-DraftEditor-content") and @contenteditable='true']` (`5e31gvn`).
-5. `//button[@data-e2e="post_video_button"]` (`3l42gkl`) — bản driver dùng XPath chặt hơn (kiểm tra `aria-disabled`/`data-loading`); xác nhận nút không bị disabled.
+5. `//button[@data-e2e="post_video_button"]` (`3l42gkl`) — chỉ dùng để kiểm tra form cuối sau marker upload hiện tại; enabled Đăng không phải upload-readiness marker và không được dùng làm fallback.
 6. `input[type=file]` — xác nhận `browser_set_files` hoạt động khi input ẩn.
 7. Login gate `!location.pathname.includes('/login')` sau khi navigate tới `.../upload?from=webapp`.
 
