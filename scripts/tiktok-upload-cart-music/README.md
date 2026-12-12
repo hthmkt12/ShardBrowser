@@ -57,6 +57,8 @@ Chưa verify live. Không publish, không commit trong lần implement này.
 
 Chỉ báo thành công khi Content của đúng profile đã tải, có link bài với caption khớp toàn bộ và số bài khớp tăng so với baseline đọc trước upload. Không đếm caption xuất hiện trong phần văn bản khác. Không đọc được baseline (kể cả Content chưa có card để xác nhận đã tải) thì dừng trước upload/publish; không tự coi là 0.
 
+Shared verifier đếm caption nguyên văn hoặc dạng hiển thị thay mỗi LF bằng đúng một dấu cách, áp dụng cùng quy tắc trước/sau đăng. Không chuẩn hóa khoảng trắng khác hay chấp nhận khớp một phần. Xem [hợp đồng verifier dùng chung](../tiktok-scheduler/README.md#kết-quả-xác-minh-sau-khi-bấm-đăng).
+
 Sau khi thử bấm Đăng, lỗi quan sát, hết phiên, không thấy bài mới hoặc số bài không tăng được báo `Chưa xác minh`. Đây là yêu cầu kiểm tra Content thủ công; không tự đăng lại. `Đăng thất bại` vẫn dùng cho lỗi trước publish hoặc khi xác nhận không có nút để bấm. Không có thay đổi các gate publish.
 
 `Chưa xác minh` được ghi vào sheet và bỏ qua ở lần chạy sau, kể cả chọn `--row`. Chỉ sửa trạng thái sau khi đã kiểm tra Content, tránh tái đăng bài chưa rõ kết quả.

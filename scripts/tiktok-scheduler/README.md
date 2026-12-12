@@ -47,6 +47,8 @@ Logic gốc và phương án ánh xạ: `~/.orca/bots/lead-dev-shardbrowser/memo
 
 Chỉ báo thành công khi Content của đúng profile đã tải, có link bài với caption khớp toàn bộ và số bài khớp tăng so với baseline đọc trước upload. Không đếm caption xuất hiện trong phần văn bản khác. Không đọc được baseline (kể cả Content chưa có card để xác nhận đã tải) thì dừng trước upload/publish; không tự coi là 0.
 
+Khi đếm link Content, chấp nhận caption nguyên văn hoặc dạng hiển thị thay mỗi LF bằng đúng một dấu cách, áp dụng giống nhau cho baseline và sau đăng. Không gộp khoảng trắng khác, đổi chữ/dấu/hashtag hay khớp một phần; không chứng minh LF được lưu nguyên trong bài. Gate caption ở editor trước đăng không đổi.
+
 Sau khi thử bấm Đăng, lỗi quan sát, hết phiên, không thấy bài mới hoặc số bài không tăng được báo `Chưa xác minh`. Đây là yêu cầu kiểm tra Content thủ công; không tự đăng lại. `Đăng thất bại` vẫn dùng cho lỗi trước publish hoặc khi xác nhận không có nút để bấm. Không có thay đổi các gate publish.
 
 Regression checks: `python3 -m unittest discover -s scripts/tiktok-scheduler/tests -v` (chạy từ root repository; cần Python và Node có sẵn, không gọi browser/publish).

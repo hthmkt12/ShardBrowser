@@ -52,6 +52,8 @@ Probe chỉ đọc ngày 10/12/2026 quan sát file vừa chọn tăng tiến đ�
 
 Chỉ báo thành công khi Content của đúng profile đã tải, có link bài với caption khớp toàn bộ và số bài khớp tăng so với baseline đọc trước upload. Không đếm caption xuất hiện trong phần văn bản khác. Không đọc được baseline (kể cả Content chưa có card để xác nhận đã tải) thì dừng trước upload/publish; không tự coi là 0.
 
+Khi đếm link Content, shared verifier chấp nhận caption nguyên văn hoặc dạng thay mỗi LF bằng đúng một dấu cách, ở cả baseline lẫn sau đăng. Đây là cách Content hiển thị caption, không chứng minh LF được lưu nguyên trong bài. Các khoảng trắng khác, chữ, dấu và hashtag vẫn phải khớp toàn bộ; gate đọc lại caption tại editor trước đăng vẫn khớp nguyên văn. Xem [hợp đồng verifier dùng chung](../tiktok-scheduler/README.md#kết-quả-xác-minh-sau-khi-bấm-đăng).
+
 Sau khi thử bấm Đăng, lỗi quan sát, hết phiên, không thấy bài mới hoặc số bài không tăng được báo `Chưa xác minh`. Đây là yêu cầu kiểm tra Content thủ công; không tự đăng lại. `Đăng thất bại` vẫn dùng cho lỗi trước publish hoặc khi xác nhận không có nút để bấm. Không có thay đổi các gate publish.
 
 Video local chỉ được xoá khi xác minh thành công; `Chưa xác minh` luôn giữ video. Driver không ghi trạng thái vào sheet, nên phải kiểm tra Content trước khi tự chạy lại cùng dòng.

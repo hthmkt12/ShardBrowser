@@ -148,6 +148,51 @@ class CallerTests(unittest.TestCase):
 
 
 class RenderedCaptionTests(unittest.TestCase):
+    def count_rendered(self, expected, rendered):
+        """Execute the real DOM expression against Content-style caption links."""
+        import subprocess
+        class DOM(Browser):
+            def call(self, name, args, **kwargs):
+                if name != 'browser_evaluate':
+                    return super().call(name, args, **kwargs)
+                js = '''const location = {origin: 'https://www.tiktok.com', pathname: '/tiktokstudio/content'};
+                const links = JSON.parse(process.argv[1]).map((textContent, i) =>
+                    ({textContent, getAttribute: () => '/@account/video/' + i}));
+                const document = {querySelector: () => links[0], querySelectorAll: () => links};
+                process.stdout.write(eval(process.argv[2]));'''
+                return subprocess.check_output(
+                    ['node', '-e', js, json.dumps(rendered), args['expression']], text=True)
+        return steps.count_posts(DOM(), 'p', expected)
+
+    def test_content_lf_is_rendered_as_space(self):
+        caption = 'Thuyền nhỏ: tiếng Việt.\n#JamesCaird #LichSu'
+        rendered = caption.replace('\n', ' ')
+        self.assertEqual(self.count_rendered(caption, [rendered]), 1)
+        self.assertEqual(self.count_rendered(caption, [caption]), 1)
+        # Use the same projection for the pre-upload baseline: an old card
+        # must not look like a newly published post just because it has LF.
+        self.assertEqual(self.count_rendered(rendered, [rendered]), 1)
+
+    def test_content_lf_projection_is_used_before_and_after_publish(self):
+        caption = 'Tiếng Việt\n\n#JamesCaird'
+        rendered = caption.replace('\n', ' ')
+        baseline = self.count_rendered(caption, [rendered])
+        self.assertEqual(baseline, 1)
+        self.assertEqual(self.count_rendered(caption, [rendered]), baseline)
+        self.assertEqual(self.count_rendered(caption, [rendered, caption]), baseline + 1)
+        self.assertEqual(self.count_rendered(caption, [rendered.replace('  ', ' ')]), 0)
+
+    def test_content_projection_preserves_other_caption_differences(self):
+        caption = 'Thuyền nhỏ: tiếng Việt.\n#JamesCaird #LichSu'
+        rendered = caption.replace('\n', ' ')
+        variants = [rendered + ' extra', rendered[:-1], rendered.lower(),
+                    rendered.replace('nhỏ', 'nho'), rendered.replace(' ', '  ', 1),
+                    rendered.replace(' ', '\t', 1), rendered.replace(' ', '\u00a0', 1),
+                    rendered.replace('#JamesCaird', '#Other')]
+        for variant in variants:
+            with self.subTest(variant=variant):
+                self.assertEqual(self.count_rendered(caption, [variant]), 0)
+
     def test_exact_unique_links_and_content_origin(self):
         import subprocess
         class DOM(Browser):

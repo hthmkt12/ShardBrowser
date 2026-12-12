@@ -194,8 +194,10 @@ CONTENT_URL = "https://www.tiktok.com/tiktokstudio/content"
 
 
 def count_posts(mcp, pid, caption, *, deadline=None):
-    """Count exact caption links on the requested profile's loaded Content page.
+    """Count caption links on the requested profile's loaded Content page.
 
+    Content can render each LF as one space; accept only that projection or
+    the original caption, for both baseline and subsequent observations.
     Unknown observations raise; they must never become a zero baseline.
     """
     if not caption.strip():
@@ -220,8 +222,13 @@ def count_posts(mcp, pid, caption, *, deadline=None):
     needle = json.dumps(caption, ensure_ascii=False)
     expr = f"""(() => {{
       const ready = {ready};
+      const caption = {needle};
+      const rendered = caption.replace(/\\n/g, ' ');
       const links = [...document.querySelectorAll('a[data-tt="components_PostInfoCell_a"][href*="/video/"]')];
-      const ids = new Set(links.filter(a => a.textContent.trim() === {needle})
+      const ids = new Set(links.filter(a => {{
+        const text = a.textContent.trim();
+        return text === caption || text === rendered;
+      }})
         .map(a => a.getAttribute('href')));
       return JSON.stringify({{ready, count: ids.size}});
     }})()"""
